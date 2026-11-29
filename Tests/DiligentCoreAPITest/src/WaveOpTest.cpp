@@ -41,26 +41,29 @@ TEST(WaveOpTest, CompileShader_HLSL)
     auto* const pEnv    = GPUTestingEnvironment::GetInstance();
     auto* const pDevice = pEnv->GetDevice();
 
-    if (!pDevice->GetDeviceInfo().Features.WaveOp)
+    const auto& DeviceInfo = pDevice->GetDeviceInfo();
+    if (!DeviceInfo.Features.WaveOp)
     {
         GTEST_SKIP() << "Wave operations are not supported by this device";
     }
-    if (!pEnv->HasDXCompiler())
+
+    const auto& WaveOpProps    = pDevice->GetAdapterInfo().WaveOp;
+    auto        WaveOpFeatures = WaveOpProps.Features;
+    if (!DeviceInfo.IsWebGPUDevice())
     {
-        GTEST_SKIP() << "HLSL source code with wave operations can be compiled only by DXC";
+        if (!pEnv->HasDXCompiler())
+        {
+            GTEST_SKIP() << "This backend requires DXC to compile HLSL wave operations";
+        }
+        if (pEnv->GetDXCompilerVersion() < Version{1, 5})
+        {
+            // There is a bug in older versions of DXC that causes the following error:
+            //      opcode 'QuadReadAcross' should only be used in 'Pixel Shader'
+            WaveOpFeatures &= ~WAVE_FEATURE_QUAD;
+        }
     }
 
     GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
-
-    const auto& WaveOpProps = pDevice->GetAdapterInfo().WaveOp;
-
-    auto WaveOpFeatures = WaveOpProps.Features;
-    if (pEnv->GetDXCompilerVersion() < Version{1, 5})
-    {
-        // There is a bug in older versions of DXC that causes the following error:
-        //      opcode 'QuadReadAcross' should only be used in 'Pixel Shader'
-        WaveOpFeatures &= ~WAVE_FEATURE_QUAD;
-    }
 
     ASSERT_NE(WaveOpFeatures, WAVE_FEATURE_UNKNOWN);
     ASSERT_TRUE((WaveOpFeatures & WAVE_FEATURE_BASIC) != 0);

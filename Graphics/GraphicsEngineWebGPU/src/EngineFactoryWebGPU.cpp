@@ -242,6 +242,7 @@ WebGPUDeviceWrapper CreateDeviceForAdapter(const DeviceFeatures& Features, WGPUI
         AddWGPUFeature(Features.TextureCompressionBC, WGPUFeatureName_TextureCompressionBC);
         AddWGPUFeature(Features.TextureCompressionETC2, WGPUFeatureName_TextureCompressionETC2);
         AddWGPUFeature(Features.ShaderFloat16, WGPUFeatureName_ShaderF16);
+        AddWGPUFeature(Features.WaveOp, WGPUFeatureName_Subgroups);
         AddWGPUFeature(Features.TextureComponentSwizzle, WGPUFeatureName_TextureComponentSwizzle);
 
         if (wgpuAdapterHasFeature(wgpuAdapter, WGPUFeatureName_Depth32FloatStencil8))
@@ -384,7 +385,7 @@ DeviceFeatures GetSupportedFeatures(WGPUAdapter wgpuAdapter, WGPUDevice wgpuDevi
     Features.UniformBuffer8BitAccess           = DEVICE_FEATURE_STATE_DISABLED;
     Features.ShaderResourceStaticArrays        = DEVICE_FEATURE_STATE_DISABLED;
     Features.ShaderResourceRuntimeArrays       = DEVICE_FEATURE_STATE_DISABLED;
-    Features.WaveOp                            = DEVICE_FEATURE_STATE_DISABLED;
+    Features.WaveOp                            = CheckFeature(WGPUFeatureName_Subgroups);
     Features.InstanceDataStepRate              = DEVICE_FEATURE_STATE_DISABLED;
     Features.NativeFence                       = DEVICE_FEATURE_STATE_DISABLED;
     Features.TileShaders                       = DEVICE_FEATURE_STATE_DISABLED;
@@ -417,6 +418,8 @@ GraphicsAdapterInfo GetGraphicsAdapterInfo(WGPUAdapter wgpuAdapter, WGPUDevice w
     WGPUAdapterInfo wgpuAdapterInfo{};
     if (wgpuAdapter)
         wgpuAdapterGetInfo(wgpuAdapter, &wgpuAdapterInfo);
+    else
+        wgpuDeviceGetAdapterInfo(wgpuDevice, &wgpuAdapterInfo);
 
     GraphicsAdapterInfo AdapterInfo{};
 
@@ -532,6 +535,17 @@ GraphicsAdapterInfo GetGraphicsAdapterInfo(WGPUAdapter wgpuAdapter, WGPUDevice w
     {
         SamplerProperties& BufferInfo{AdapterInfo.Sampler};
         BufferInfo.MaxAnisotropy = 16;
+    }
+
+    // Set wave operation info
+    {
+        WaveOpProperties& WaveOpProps{AdapterInfo.WaveOp};
+        WaveOpProps.MinSize         = wgpuAdapterInfo.subgroupMinSize;
+        WaveOpProps.MaxSize         = wgpuAdapterInfo.subgroupMaxSize;
+        WaveOpProps.SupportedStages = SHADER_TYPE_PIXEL | SHADER_TYPE_COMPUTE;
+        WaveOpProps.Features =
+            WAVE_FEATURE_BASIC | WAVE_FEATURE_VOTE | WAVE_FEATURE_ARITHMETIC | WAVE_FEATURE_BALLOUT |
+            WAVE_FEATURE_SHUFFLE | WAVE_FEATURE_SHUFFLE_RELATIVE | WAVE_FEATURE_QUAD;
     }
 
     wgpuAdapterInfoFreeMembers(wgpuAdapterInfo);
