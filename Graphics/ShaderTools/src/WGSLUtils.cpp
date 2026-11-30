@@ -341,9 +341,11 @@ std::string ConvertSPIRVtoWGSL(const std::vector<uint32_t>& SPIRV, bool LoadUnif
     if (!RestoreTextureAccess(IR.Get()))
         return {};
 
+    // Preserve active-lane subgroup operations in divergent control flow.
     tint::wgsl::writer::Options WGSLWriterOptions;
-    WGSLWriterOptions.allow_non_uniform_derivatives = true;
-    WGSLWriterOptions.allowed_features              = tint::wgsl::AllowedFeatures::Everything();
+    WGSLWriterOptions.allow_non_uniform_derivatives         = true;
+    WGSLWriterOptions.allow_non_uniform_subgroup_operations = true;
+    WGSLWriterOptions.allowed_features                      = tint::wgsl::AllowedFeatures::Everything();
 
     auto GenerationResult = tint::wgsl::writer::WgslFromIR(IR.Get(), WGSLWriterOptions);
     if (GenerationResult != tint::Success)
@@ -672,9 +674,11 @@ std::string RemapWGSLResourceBindings(const std::string&         WGSL,
         return {};
     }
 
+    // Tint's IR drops diagnostic directives; restore the subgroup uniformity policy.
     tint::wgsl::writer::Options WGSLWriterOptions;
-    WGSLWriterOptions.allow_non_uniform_derivatives = true;
-    WGSLWriterOptions.allowed_features              = tint::wgsl::AllowedFeatures::Everything();
+    WGSLWriterOptions.allow_non_uniform_derivatives         = true;
+    WGSLWriterOptions.allow_non_uniform_subgroup_operations = true;
+    WGSLWriterOptions.allowed_features                      = tint::wgsl::AllowedFeatures::Everything();
     // WgslFromIR performs these same two steps. Keep the generated program so
     // we can read the final name: Tint may rename an entry point both in IR and
     // while creating the WGSL program, without updating the IR name in the latter case.

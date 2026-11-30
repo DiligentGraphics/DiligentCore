@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2024 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *  Copyright 2015-2019 Egor Yusov
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -36,7 +36,10 @@ using namespace Diligent::Testing;
 namespace Diligent
 {
 
-TEST(WaveOpTest, CompileShader_HLSL)
+namespace
+{
+
+void TestCompileWaveOpShaderHLSL(bool NonUniformControlFlow)
 {
     auto* const pEnv    = GPUTestingEnvironment::GetInstance();
     auto* const pDevice = pEnv->GetDevice();
@@ -63,6 +66,11 @@ TEST(WaveOpTest, CompileShader_HLSL)
         }
     }
 
+    if (NonUniformControlFlow && (WaveOpFeatures & WAVE_FEATURE_ARITHMETIC) == 0)
+    {
+        GTEST_SKIP() << "Arithmetic wave operations are not supported by this device";
+    }
+
     GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
 
     ASSERT_NE(WaveOpFeatures, WAVE_FEATURE_UNKNOWN);
@@ -76,6 +84,7 @@ TEST(WaveOpTest, CompileShader_HLSL)
 
     ShaderMacroHelper Macros;
     Macros.AddShaderMacro("SUBGROUP_SIZE", WaveOpProps.MinSize);
+    Macros.AddShaderMacro("NON_UNIFORM_CONTROL_FLOW", NonUniformControlFlow);
 
     // clang-format off
     Macros.AddShaderMacro("WAVE_FEATURE_BASIC",      (WaveOpFeatures & WAVE_FEATURE_BASIC)      != 0);
@@ -106,6 +115,8 @@ void main(uint DTid : SV_DispatchThreadID)
     }
     #endif
     #if WAVE_FEATURE_ARITHMETIC
+    // Exercise an active-lane reduction in divergent control flow when requested.
+    if (NON_UNIFORM_CONTROL_FLOW == 0 || (DTid & 1) != 0)
     {
         uint sum = WaveActiveSum(DTid);
         Accum += (sum & 1);
@@ -150,6 +161,21 @@ void main(uint DTid : SV_DispatchThreadID)
     RefCntAutoPtr<IPipelineState> pPSO;
     pDevice->CreateComputePipelineState(PSOCreateInfo, &pPSO);
     ASSERT_NE(pPSO, nullptr);
+}
+
+
+} // namespace
+
+TEST(WaveOpTest, CompileShader_HLSL)
+{
+    TestCompileWaveOpShaderHLSL(false);
+}
+
+TEST(WaveOpTest, CompileShader_HLSL_NonUniformControlFlow)
+{
+    // On WebGPU, shader creation converts SPIR-V to WGSL, and pipeline creation
+    // remaps the WGSL resources. Both steps must preserve divergent wave operations.
+    TestCompileWaveOpShaderHLSL(true);
 }
 
 
