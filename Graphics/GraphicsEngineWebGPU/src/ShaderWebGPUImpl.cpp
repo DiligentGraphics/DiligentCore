@@ -142,7 +142,7 @@ std::vector<uint32_t> CompileShaderToSPIRV(const ShaderCreateInfo&             S
         Attribs.ShaderSource               = SourceData.Source;
         Attribs.SourceName                 = ShaderCI.FilePath;
         Attribs.SourceCodeLen              = static_cast<int>(SourceData.SourceLength);
-        Attribs.Version                    = GLSLangUtils::SpirvVersion::Vk100;
+        Attribs.Version                    = GLSLangUtils::SpirvVersion::Vk110;
         Attribs.Macros                     = Macros;
         Attribs.AssignBindings             = true;
         Attribs.UseRowMajorMatrices        = (ShaderCI.CompileFlags & SHADER_COMPILE_FLAG_PACK_MATRIX_ROW_MAJOR) != 0;

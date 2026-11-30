@@ -185,7 +185,7 @@ TEST(WaveOpTest, CompileShader_GLSL)
     auto* const pDevice    = pEnv->GetDevice();
     const auto& DeviceInfo = pDevice->GetDeviceInfo();
 
-    if (!DeviceInfo.IsVulkanDevice() && !DeviceInfo.IsGLDevice())
+    if (!DeviceInfo.IsVulkanDevice() && !DeviceInfo.IsGLDevice() && !DeviceInfo.IsWebGPUDevice())
     {
         GTEST_SKIP();
     }
@@ -250,7 +250,8 @@ TEST(WaveOpTest, CompileShader_GLSL)
 
 layout(local_size_x = SUBGROUP_SIZE, local_size_y = 1, local_size_z = 1) in;
 
-layout(std140) writeonly buffer WBuffer
+// WGSL storage buffers require read-only or read-write access.
+layout(std140) buffer WBuffer
 {
     uint g_WBuffer[];
 };
