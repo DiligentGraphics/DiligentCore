@@ -538,6 +538,7 @@ GraphicsAdapterInfo GetGraphicsAdapterInfo(WGPUAdapter wgpuAdapter, WGPUDevice w
     }
 
     // Set wave operation info
+    if (AdapterInfo.Features.WaveOp)
     {
         WaveOpProperties& WaveOpProps{AdapterInfo.WaveOp};
         WaveOpProps.MinSize         = wgpuAdapterInfo.subgroupMinSize;
