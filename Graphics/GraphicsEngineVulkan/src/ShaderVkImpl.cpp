@@ -98,9 +98,15 @@ std::vector<uint32_t> CompileShaderGLSLang(const ShaderCreateInfo&         Shade
 #if DILIGENT_NO_GLSLANG
     LOG_ERROR_AND_THROW("Diligent engine was not linked with glslang, use DXC or precompiled SPIRV bytecode.");
 #else
+    auto SpirvVersion = GLSLangUtils::SpirvVersion::Vk100;
+    if (VkShaderCI.VkVersion >= VK_API_VERSION_1_2)
+        SpirvVersion = GLSLangUtils::SpirvVersion::Vk120;
+    else if (VkShaderCI.VkVersion >= VK_API_VERSION_1_1)
+        SpirvVersion = VkShaderCI.HasSpirv14 ? GLSLangUtils::SpirvVersion::Vk110_Spirv14 : GLSLangUtils::SpirvVersion::Vk110;
+
     if (ShaderCI.SourceLanguage == SHADER_SOURCE_LANGUAGE_HLSL && (ShaderCI.CompileFlags & SHADER_COMPILE_FLAG_HLSL_TO_SPIRV_VIA_GLSL) == 0)
     {
-        SPIRV = GLSLangUtils::HLSLtoSPIRV(ShaderCI, GLSLangUtils::SpirvVersion::Vk100, VulkanDefine, VkShaderCI.ppCompilerOutput);
+        SPIRV = GLSLangUtils::HLSLtoSPIRV(ShaderCI, SpirvVersion, VulkanDefine, VkShaderCI.ppCompilerOutput);
     }
     else
     {
@@ -141,18 +147,13 @@ std::vector<uint32_t> CompileShaderGLSLang(const ShaderCreateInfo&         Shade
         Attribs.ShaderSource               = SourceData.Source;
         Attribs.SourceName                 = ShaderCI.FilePath;
         Attribs.SourceCodeLen              = static_cast<int>(SourceData.SourceLength);
-        Attribs.Version                    = GLSLangUtils::SpirvVersion::Vk100;
+        Attribs.Version                    = SpirvVersion;
         Attribs.Macros                     = Macros;
         Attribs.AssignBindings             = true;
         Attribs.UseRowMajorMatrices        = (ShaderCI.CompileFlags & SHADER_COMPILE_FLAG_PACK_MATRIX_ROW_MAJOR) != 0;
         Attribs.pShaderSourceStreamFactory = ShaderCI.pShaderSourceStreamFactory;
         Attribs.ppCompilerOutput           = VkShaderCI.ppCompilerOutput;
         Attribs.OptimizationLevel          = ShaderCI.ShaderOptimizationLevel;
-
-        if (VkShaderCI.VkVersion >= VK_API_VERSION_1_2)
-            Attribs.Version = GLSLangUtils::SpirvVersion::Vk120;
-        else if (VkShaderCI.VkVersion >= VK_API_VERSION_1_1)
-            Attribs.Version = VkShaderCI.HasSpirv14 ? GLSLangUtils::SpirvVersion::Vk110_Spirv14 : GLSLangUtils::SpirvVersion::Vk110;
 
         SPIRV = GLSLangUtils::GLSLtoSPIRV(Attribs);
     }
