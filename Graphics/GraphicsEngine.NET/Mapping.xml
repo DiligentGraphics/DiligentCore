@@ -2,16 +2,28 @@
 <config id="Diligent-GraphicsEngine" xmlns="urn:SharpGen.Config">
 	<namespace>Diligent</namespace>
 
-	<sdk name="StdLib" />
+	<ifndef name="DILIGENT_LINUX_VULKAN">
+		<sdk name="StdLib" />
+	</ifndef>
 
+	<ifdef name="DILIGENT_LINUX_VULKAN">
+		<include-prolog>#define PLATFORM_LINUX 1</include-prolog>
+	</ifdef>
+	<ifndef name="DILIGENT_LINUX_VULKAN">
+		<include-prolog>#define PLATFORM_WIN32 1</include-prolog>
+	</ifndef>
 	<include-prolog>
-		#define PLATFORM_WIN32 1
 		#define DILIGENT_SHARP_GEN
 		#define INTERFACE_ID GUID
 	</include-prolog>
 
 	<include file="$(THIS_CONFIG_PATH)/../../Platforms/interface/NativeWindow.h" namespace="Diligent" attach="true"/>
-	<include file="$(THIS_CONFIG_PATH)/../../Platforms/Win32/interface/Win32NativeWindow.h" namespace="Diligent" attach="true"/>
+	<ifdef name="DILIGENT_LINUX_VULKAN">
+		<include file="$(THIS_CONFIG_PATH)/../../Platforms/Linux/interface/LinuxNativeWindow.h" namespace="Diligent" attach="true"/>
+	</ifdef>
+	<ifndef name="DILIGENT_LINUX_VULKAN">
+		<include file="$(THIS_CONFIG_PATH)/../../Platforms/Win32/interface/Win32NativeWindow.h" namespace="Diligent" attach="true"/>
+	</ifndef>
 
 	<include file="$(THIS_CONFIG_PATH)/../../Primitives/interface/DataBlob.h" namespace="Diligent" attach="true"/>
 	<include file="$(THIS_CONFIG_PATH)/../../Primitives/interface/DebugOutput.h" namespace="Diligent" attach="true"/>
@@ -41,7 +53,9 @@
 	<include file="Framebuffer.h" namespace="Diligent" attach="true"/>
 	<include file="GraphicsTypes.h" namespace="Diligent" attach="true"/>
 	<include file="InputLayout.h" namespace="Diligent" attach="true"/>
-	<include file="LoadEngineDll.h" namespace="Diligent" attach="true"/>
+	<ifndef name="DILIGENT_LINUX_VULKAN">
+		<include file="LoadEngineDll.h" namespace="Diligent" attach="true"/>
+	</ifndef>
 	<include file="PipelineResourceSignature.h" namespace="Diligent" attach="true"/>
 	<include file="PipelineState.h" namespace="Diligent" attach="true"/>
 	<include file="PipelineStateCache.h" namespace="Diligent" attach="true"/>
@@ -60,17 +74,21 @@
 	<include file="TextureView.h" namespace="Diligent" attach="true"/>
 	<include file="TopLevelAS.h" namespace="Diligent" attach="true"/>
 
-	<include-dir>$(THIS_CONFIG_PATH)/../GraphicsEngineD3D11/interface/</include-dir>
-	<include file="EngineFactoryD3D11.h" namespace="Diligent" attach="true"/>
+	<ifndef name="DILIGENT_LINUX_VULKAN">
+		<include-dir>$(THIS_CONFIG_PATH)/../GraphicsEngineD3D11/interface/</include-dir>
+		<include file="EngineFactoryD3D11.h" namespace="Diligent" attach="true"/>
 
-	<include-dir>$(THIS_CONFIG_PATH)/../GraphicsEngineD3D12/interface/</include-dir>
-	<include file="EngineFactoryD3D12.h" namespace="Diligent" attach="true"/>
+		<include-dir>$(THIS_CONFIG_PATH)/../GraphicsEngineD3D12/interface/</include-dir>
+		<include file="EngineFactoryD3D12.h" namespace="Diligent" attach="true"/>
+	</ifndef>
 
 	<include-dir>$(THIS_CONFIG_PATH)/../GraphicsEngineVulkan/interface/</include-dir>
 	<include file="EngineFactoryVk.h" namespace="Diligent" attach="true"/>
 
-	<include-dir>$(THIS_CONFIG_PATH)/../GraphicsEngineOpenGL/interface/</include-dir>
-	<include file="EngineFactoryOpenGL.h" namespace="Diligent" attach="true"/>
+	<ifndef name="DILIGENT_LINUX_VULKAN">
+		<include-dir>$(THIS_CONFIG_PATH)/../GraphicsEngineOpenGL/interface/</include-dir>
+		<include file="EngineFactoryOpenGL.h" namespace="Diligent" attach="true"/>
+	</ifndef>
 
 	<extension>
 		<define struct="System.Numerics.Vector4"     sizeof="16" />
@@ -114,18 +132,31 @@
 	</naming>
 
 	<mapping>
-		<map function="GetEngineFactoryD3D11" group="Diligent.Native" dll='"GraphicsEngineD3D11"' />
-		<map function="GetEngineFactoryD3D12" group="Diligent.Native" dll='"GraphicsEngineD3D12"' />
-		<map function="GetEngineFactoryVk" group="Diligent.Native" dll='"GraphicsEngineVk"' />
-		<map function="GetEngineFactoryOpenGL" group="Diligent.Native" dll='"GraphicsEngineOpenGL"' />
+		<ifndef name="DILIGENT_LINUX_VULKAN">
+			<map function="GetEngineFactoryD3D11" group="Diligent.Native" dll='"GraphicsEngineD3D11"' />
+			<map function="GetEngineFactoryD3D12" group="Diligent.Native" dll='"GraphicsEngineD3D12"' />
+			<map function="GetEngineFactoryVk" group="Diligent.Native" dll='"GraphicsEngineVk"' />
+			<map function="GetEngineFactoryOpenGL" group="Diligent.Native" dll='"GraphicsEngineOpenGL"' />
+		</ifndef>
+		<ifdef name="DILIGENT_LINUX_VULKAN">
+			<remove function="GetEngineFactoryVk" />
+			<!-- CastXML resolves Uint64 to unsigned long on Linux x64. Use the
+			     equivalent 64-bit scalar so SharpGen can emit field defaults. -->
+			<map field=".*::ImmediateContextMask" type="unsigned long long" override-native-type="true" />
+			<map field="BufferDesc::Size" type="unsigned long long" override-native-type="true" />
+			<map field="BufferData::DataSize" type="unsigned long long" override-native-type="true" />
+			<map param="IDeviceContext::UpdateBuffer::(Offset|Size)" type="unsigned long long" override-native-type="true" />
+		</ifdef>
 		<remove function="SetDebugMessageCallback" />
 		<remove function="CreateHLSL2GLSLConverter" />
 
 		<!-- TODO -->
-		<remove method="IEngineFactoryD3D11::AttachToD3D11Device"/>
-		<remove method="IEngineFactoryD3D12::CreateCommandQueueD3D12"/>
-		<remove method="IEngineFactoryD3D12::AttachToD3D12Device"/>
-		<remove method="IEngineFactoryOpenGL::AttachToActiveGLContext"/>
+		<ifndef name="DILIGENT_LINUX_VULKAN">
+			<remove method="IEngineFactoryD3D11::AttachToD3D11Device"/>
+			<remove method="IEngineFactoryD3D12::CreateCommandQueueD3D12"/>
+			<remove method="IEngineFactoryD3D12::AttachToD3D12Device"/>
+			<remove method="IEngineFactoryOpenGL::AttachToActiveGLContext"/>
+		</ifndef>
 
 		<map enum-item="MEMORY_PROPERTY_(.+)" name-tmp="$1" />
 		<map enum-item="TEX_FORMAT_(.+)" name-tmp="$1" naming="underscore" />
@@ -233,16 +264,20 @@
 		<map method="IEngineFactory(.+)::CreateDeviceAndContexts(.+)" visibility="private"/>
 		<map param="IEngineFactory(.+)::CreateDeviceAndContexts(.+)::pp[A-Za-z]*"  type="void" keep-pointers="true"/>
 
-		<map param="IEngineFactory(.+)::CreateSwapChain(.+)::SCDesc" name="swapChainDesc"/>
-		<map param="IEngineFactory(.+)::CreateSwapChain(.+)::FSDesc" name="fullScreenDesc"/>
+		<ifndef name="DILIGENT_LINUX_VULKAN">
+			<map param="IEngineFactory(.+)::CreateSwapChain(.+)::SCDesc" name="swapChainDesc"/>
+			<map param="IEngineFactory(.+)::CreateSwapChain(.+)::FSDesc" name="fullScreenDesc"/>
+		</ifndef>
 		<map method="IEngineFactory::EnumerateAdapters" visibility="private"/>
 		<map param="IEngineFactory::EnumerateAdapters::NumAdapters" type="void" keep-pointers="true"/>
 		<map param="IEngineFactory::EnumerateAdapters::Adapters" type="void" keep-pointers="true"/>
 
 		<!--Diligent::IEngineFactoryD3D11/D3D12-->
-		<map method="IEngineFactoryD3D\d\d::EnumerateDisplayModes" visibility="private"/>
-		<map param="IEngineFactoryD3D\d\d::EnumerateDisplayModes::NumDisplayModes" type="void" keep-pointers="true"/>
-		<map param="IEngineFactoryD3D\d\d::EnumerateDisplayModes::DisplayModes" type="void" keep-pointers="true"/>
+		<ifndef name="DILIGENT_LINUX_VULKAN">
+			<map method="IEngineFactoryD3D\d\d::EnumerateDisplayModes" visibility="private"/>
+			<map param="IEngineFactoryD3D\d\d::EnumerateDisplayModes::NumDisplayModes" type="void" keep-pointers="true"/>
+			<map param="IEngineFactoryD3D\d\d::EnumerateDisplayModes::DisplayModes" type="void" keep-pointers="true"/>
+		</ifndef>
 
 		<!--Diligent::IRenderDevice-->
 		<map param="IRenderDevice::CreateShader::ppShader" return="true"/>
