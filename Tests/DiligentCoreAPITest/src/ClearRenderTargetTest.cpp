@@ -237,11 +237,6 @@ TEST(ClearRenderTargetTest, ClearInactiveRenderTarget)
 float4 VSMain(uint VertexID : SV_VertexID) : SV_Position
 {
     return float4(VertexID == 1u ? 3.0 : -1.0, VertexID == 2u ? 3.0 : -1.0, 0.0, 1.0);
-}
-void PSMain(out float4 Color0 : SV_Target0, out float4 Color1 : SV_Target1)
-{
-    Color0 = float4(1, 0, 0, 1);
-    Color1 = float4(1, 0, 0, 1);
 })";
 
     RefCntAutoPtr<IShader> pVS, pPS;
@@ -249,8 +244,19 @@ void PSMain(out float4 Color0 : SV_Target0, out float4 Color1 : SV_Target1)
     ShaderCI.Desc       = {"Clear inactive render target VS", SHADER_TYPE_VERTEX, true};
     pDevice->CreateShader(ShaderCI, &pVS);
     ASSERT_NE(pVS, nullptr);
+
     ShaderCI.EntryPoint = "PSMain";
     ShaderCI.Desc       = {"Clear inactive render target PS", SHADER_TYPE_PIXEL, true};
+    ShaderCI.Source     = R"(
+cbuffer DrawConstants
+{
+    float4 DrawColor;
+};
+void PSMain(out float4 Color0 : SV_Target0, out float4 Color1 : SV_Target1)
+{
+    Color0 = DrawColor;
+    Color1 = float4(1, 0, 0, 1);
+})";
     pDevice->CreateShader(ShaderCI, &pPS);
     ASSERT_NE(pPS, nullptr);
 
@@ -271,6 +277,18 @@ void PSMain(out float4 Color0 : SV_Target0, out float4 Color1 : SV_Target1)
     pDevice->CreateGraphicsPipelineState(PSOCreateInfo, &pPSO);
     ASSERT_NE(pPSO, nullptr);
 
+    constexpr float              DrawColor[]    = {1, 0, 0, 1};
+    const RefCntAutoPtr<IBuffer> pDrawConstants = pEnv->CreateBuffer({"Draw constants", sizeof(DrawColor), BIND_UNIFORM_BUFFER, USAGE_IMMUTABLE}, DrawColor);
+    ASSERT_NE(pDrawConstants, nullptr);
+
+    IShaderResourceVariable* pDrawConstantsVar = pPSO->GetStaticVariableByName(SHADER_TYPE_PIXEL, "DrawConstants");
+    ASSERT_NE(pDrawConstantsVar, nullptr);
+    pDrawConstantsVar->Set(pDrawConstants);
+
+    RefCntAutoPtr<IShaderResourceBinding> pSRB;
+    pPSO->CreateShaderResourceBinding(&pSRB, true);
+    ASSERT_NE(pSRB, nullptr);
+
     const RefCntAutoPtr<ITexture> pRT0 = pEnv->CreateTexture("Active render target", SCDesc.ColorBufferFormat, BIND_RENDER_TARGET, SCDesc.Width, SCDesc.Height);
     ASSERT_NE(pRT0, nullptr);
 
@@ -280,9 +298,11 @@ void PSMain(out float4 Color0 : SV_Target0, out float4 Color1 : SV_Target1)
     pContext->SetRenderTargets(_countof(pRTVs), pRTVs, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     pContext->ClearRenderTarget(pRTVs[1], nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     pContext->SetPipelineState(pPSO);
+    pContext->CommitShaderResources(pSRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     pContext->Draw({3, DRAW_FLAG_VERIFY_ALL});
 
     // The clear must reach RT1, and the following draw must still leave it untouched.
+    // Reuse the same SRB to verify that the clear preserves the draw's uniform binding.
     pContext->ClearRenderTarget(pRTVs[1], ClearColor, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     pContext->Draw({3, DRAW_FLAG_VERIFY_ALL});
     pSwapChain->Present();
