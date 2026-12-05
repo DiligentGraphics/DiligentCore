@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *  Copyright 2015-2019 Egor Yusov
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -206,6 +206,28 @@ void GLContextState::BindFBO(const GLFrameBufferObj& FBO, bool DoEnableFramebuff
 
         EnableFramebufferSRGB(DoEnableFramebufferSRGB);
     }
+}
+
+GLContextState::ScopedFramebufferBindings::ScopedFramebufferBindings(GLContextState& State) :
+    m_State{State},
+    m_FBOId{State.m_FBOId},
+    m_FramebufferSRGB{State.m_Caps.IsFramebufferSRGBSupported && glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE}
+{
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &m_DrawFBO);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &m_ReadFBO);
+    DEV_CHECK_GL_ERROR("Failed to get framebuffer bindings");
+}
+
+GLContextState::ScopedFramebufferBindings::~ScopedFramebufferBindings()
+{
+    if (m_State.m_FBOId == m_FBOId)
+        return;
+
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(m_DrawFBO));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(m_ReadFBO));
+    DEV_CHECK_GL_ERROR("Failed to restore framebuffer bindings");
+    m_State.m_FBOId = m_FBOId;
+    m_State.EnableFramebufferSRGB(m_FramebufferSRGB);
 }
 
 void GLContextState::SetActiveTexture(Int32 Index)

@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *  Copyright 2015-2019 Egor Yusov
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -88,6 +88,9 @@ FramebufferGLImpl::FramebufferGLImpl(IReferenceCounters*    pRefCounters,
 {
     const RenderPassDesc& RPDesc = m_Desc.pRenderPass->GetDesc();
     m_SubpassFramebuffers.reserve(RPDesc.SubpassCount);
+
+    // Creating subpass FBOs temporarily binds them while attaching their textures.
+    GLContextState::ScopedFramebufferBindings RestoreBindings{CtxState};
     for (Uint32 subpass = 0; subpass < RPDesc.SubpassCount; ++subpass)
     {
         const SubpassDesc& SPDesc = RPDesc.pSubpasses[subpass];

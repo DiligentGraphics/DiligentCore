@@ -44,6 +44,26 @@ class GLContextState
 public:
     GLContextState(class RenderDeviceGLImpl* pDeviceGL);
 
+    // Preserves the native bindings and the state tracked by BindFBO() across temporary FBO binds.
+    class ScopedFramebufferBindings
+    {
+    public:
+        explicit ScopedFramebufferBindings(GLContextState& State);
+        ~ScopedFramebufferBindings();
+
+        // clang-format off
+        ScopedFramebufferBindings           (const ScopedFramebufferBindings&) = delete;
+        ScopedFramebufferBindings& operator=(const ScopedFramebufferBindings&) = delete;
+        // clang-format on
+
+    private:
+        GLContextState&        m_State;
+        const UniqueIdentifier m_FBOId;
+        GLint                  m_DrawFBO = 0;
+        GLint                  m_ReadFBO = 0;
+        const bool             m_FramebufferSRGB;
+    };
+
     // clang-format off
 
     void SetProgram        (const GLObjectWrappers::GLProgramObj&     GLProgram);
@@ -202,7 +222,8 @@ private:
         GLenum           Access      = 0;
         GLenum           Format      = 0;
 
-        BoundImageInfo(){};
+        BoundImageInfo()
+        {}
 
         BoundImageInfo(UniqueIdentifier _UniqueID,
                        GLuint           _GLHandle,
