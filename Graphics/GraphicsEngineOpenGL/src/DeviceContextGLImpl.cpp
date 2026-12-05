@@ -1571,6 +1571,15 @@ void DeviceContextGLImpl::ClearRenderTarget(ITextureView* pView, const void* RGB
         m_ContextState.SetColorWriteMask(COLOR_MASK_ALL);
     }
 
+    // glClearBuffer ignores a draw buffer routed to GL_NONE, even with all color channels enabled.
+    const Uint32 DrawBuffersMask  = m_DrawFBO != nullptr ? m_DrawFBO->GetDrawBuffersMask() : 0;
+    const Uint32 RTBit            = 1u << RTIndex;
+    const bool   EnableDrawBuffer = m_DrawFBO != nullptr && (DrawBuffersMask & RTBit) == 0;
+    if (EnableDrawBuffer)
+    {
+        m_DrawFBO->SetDrawBuffers(~0u, DrawBuffersMask | RTBit);
+    }
+
     const TEXTURE_FORMAT        RTVFormat  = m_pBoundRenderTargets[RTIndex]->GetDesc().Format;
     const TextureFormatAttribs& FmtAttribs = GetTextureFormatAttribs(RTVFormat);
     if (FmtAttribs.ComponentType == COMPONENT_TYPE_SINT)
@@ -1587,6 +1596,12 @@ void DeviceContextGLImpl::ClearRenderTarget(ITextureView* pView, const void* RGB
     {
         glClearBufferfv(GL_COLOR, RTIndex, static_cast<const float*>(RGBA));
         DEV_CHECK_GL_ERROR("glClearBufferfv() failed");
+    }
+
+    // Restore draw buffers
+    if (EnableDrawBuffer)
+    {
+        m_DrawFBO->SetDrawBuffers(~0u, DrawBuffersMask);
     }
 
     if (bIndexedMasks)
