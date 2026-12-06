@@ -1,5 +1,5 @@
 /*
- *  Copyright 2023-2025 Diligent Graphics LLC
+ *  Copyright 2023-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -297,8 +297,10 @@ WebGPURenderPipelineWrapper AttachmentCleanerWebGPU::CreatePSO(const ClearPSOHas
         WGPUColorTargetState wgpuColorTargetState[MAX_RENDER_TARGETS]{};
         for (Uint32 RTIndex = 0; RTIndex < RPInfo.NumRenderTargets; ++RTIndex)
         {
+            const COLOR_MASK WriteMask = static_cast<Int32>(RTIndex) == Key.RTIndex ? Key.ColorMask : COLOR_MASK_NONE;
+
             wgpuColorTargetState[RTIndex].format    = TextureFormatToWGPUFormat(RPInfo.RTVFormats[RTIndex]);
-            wgpuColorTargetState[RTIndex].writeMask = ColorMaskToWGPUColorWriteMask(Key.ColorMask);
+            wgpuColorTargetState[RTIndex].writeMask = ColorMaskToWGPUColorWriteMask(WriteMask);
         }
 
         WGPUDepthStencilState wgpuDepthStencilState = Key.DepthState;

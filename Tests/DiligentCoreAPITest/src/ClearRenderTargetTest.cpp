@@ -27,6 +27,7 @@
 
 #include "GPUTestingEnvironment.hpp"
 #include "TestingSwapChainBase.hpp"
+#include "GraphicsTypesX.hpp"
 
 #include "gtest/gtest.h"
 
@@ -212,6 +213,218 @@ TEST(ClearRenderTargetTest, ClearAfterClear)
 }
 
 
+
+TEST(ClearRenderTargetTest, ClearInactiveRenderTarget)
+{
+    GPUTestingEnvironment*  pEnv       = GPUTestingEnvironment::GetInstance();
+    IRenderDevice*          pDevice    = pEnv->GetDevice();
+    const RenderDeviceInfo& DeviceInfo = pDevice->GetDeviceInfo();
+    if (DeviceInfo.IsVulkanDevice() && !DeviceInfo.Features.IndependentBlend)
+    {
+        GTEST_SKIP() << "Different attachment write masks require independentBlend on Vulkan";
+    }
+
+    GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
+
+    IDeviceContext*      pContext   = pEnv->GetDeviceContext();
+    ISwapChain*          pSwapChain = pEnv->GetSwapChain();
+    const SwapChainDesc& SCDesc     = pSwapChain->GetDesc();
+
+    ShaderCreateInfo ShaderCI;
+    ShaderCI.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
+    ShaderCI.ShaderCompiler = pEnv->GetDefaultCompiler(ShaderCI.SourceLanguage);
+    ShaderCI.Source         = R"(
+float4 VSMain(uint VertexID : SV_VertexID) : SV_Position
+{
+    return float4(VertexID == 1u ? 3.0 : -1.0, VertexID == 2u ? 3.0 : -1.0, 0.0, 1.0);
+})";
+
+    RefCntAutoPtr<IShader> pVS, pPS;
+    ShaderCI.EntryPoint = "VSMain";
+    ShaderCI.Desc       = {"Clear inactive render target VS", SHADER_TYPE_VERTEX, true};
+    pDevice->CreateShader(ShaderCI, &pVS);
+    ASSERT_NE(pVS, nullptr);
+
+    ShaderCI.EntryPoint = "PSMain";
+    ShaderCI.Desc       = {"Clear inactive render target PS", SHADER_TYPE_PIXEL, true};
+    ShaderCI.Source     = R"(
+cbuffer DrawConstants
+{
+    float4 DrawColor;
+};
+void PSMain(out float4 Color0 : SV_Target0, out float4 Color1 : SV_Target1)
+{
+    Color0 = DrawColor;
+    Color1 = float4(1, 0, 0, 1);
+})";
+    pDevice->CreateShader(ShaderCI, &pPS);
+    ASSERT_NE(pPS, nullptr);
+
+    GraphicsPipelineStateCreateInfo PSOCreateInfo;
+    PSOCreateInfo.PSODesc.Name = "Clear inactive render target";
+    PSOCreateInfo.pVS          = pVS;
+    PSOCreateInfo.pPS          = pPS;
+
+    GraphicsPipelineDesc& GraphicsPipeline = PSOCreateInfo.GraphicsPipeline;
+
+    GraphicsPipeline.NumRenderTargets                                 = 2;
+    GraphicsPipeline.RTVFormats[0]                                    = SCDesc.ColorBufferFormat;
+    GraphicsPipeline.RTVFormats[1]                                    = SCDesc.ColorBufferFormat;
+    GraphicsPipeline.RasterizerDesc.CullMode                          = CULL_MODE_NONE;
+    GraphicsPipeline.DepthStencilDesc.DepthEnable                     = False;
+    GraphicsPipeline.BlendDesc.RenderTargets[1].RenderTargetWriteMask = COLOR_MASK_NONE;
+    RefCntAutoPtr<IPipelineState> pPSO;
+    pDevice->CreateGraphicsPipelineState(PSOCreateInfo, &pPSO);
+    ASSERT_NE(pPSO, nullptr);
+
+    constexpr float              DrawColor[]    = {1, 0, 0, 1};
+    const RefCntAutoPtr<IBuffer> pDrawConstants = pEnv->CreateBuffer({"Draw constants", sizeof(DrawColor), BIND_UNIFORM_BUFFER, USAGE_IMMUTABLE}, DrawColor);
+    ASSERT_NE(pDrawConstants, nullptr);
+
+    IShaderResourceVariable* pDrawConstantsVar = pPSO->GetStaticVariableByName(SHADER_TYPE_PIXEL, "DrawConstants");
+    ASSERT_NE(pDrawConstantsVar, nullptr);
+    pDrawConstantsVar->Set(pDrawConstants);
+
+    RefCntAutoPtr<IShaderResourceBinding> pSRB;
+    pPSO->CreateShaderResourceBinding(&pSRB, true);
+    ASSERT_NE(pSRB, nullptr);
+
+    const RefCntAutoPtr<ITexture> pRT0 = pEnv->CreateTexture("Active render target", SCDesc.ColorBufferFormat, BIND_RENDER_TARGET, SCDesc.Width, SCDesc.Height);
+    ASSERT_NE(pRT0, nullptr);
+
+    constexpr float ClearColor[] = {0, 1, 0, 1};
+    ReferenceClear(ClearColor);
+    ITextureView* pRTVs[] = {pRT0->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET), pSwapChain->GetCurrentBackBufferRTV()};
+    pContext->SetRenderTargets(_countof(pRTVs), pRTVs, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->ClearRenderTarget(pRTVs[1], nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->SetPipelineState(pPSO);
+    pContext->CommitShaderResources(pSRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->Draw({3, DRAW_FLAG_VERIFY_ALL});
+
+    // The clear must reach RT1, and the following draw must still leave it untouched.
+    // Reuse the same SRB to verify that the clear preserves the draw's uniform binding.
+    pContext->ClearRenderTarget(pRTVs[1], ClearColor, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->Draw({3, DRAW_FLAG_VERIFY_ALL});
+    pSwapChain->Present();
+}
+
+TEST(ClearRenderTargetTest, ClearInactiveRenderTargetAfterFramebufferCreation)
+{
+    GPUTestingEnvironment*  pEnv       = GPUTestingEnvironment::GetInstance();
+    IRenderDevice*          pDevice    = pEnv->GetDevice();
+    const RenderDeviceInfo& DeviceInfo = pDevice->GetDeviceInfo();
+    if (DeviceInfo.IsVulkanDevice() && !DeviceInfo.Features.IndependentBlend)
+    {
+        GTEST_SKIP() << "Different attachment write masks require independentBlend on Vulkan";
+    }
+
+    GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
+
+    IDeviceContext*      pContext   = pEnv->GetDeviceContext();
+    ISwapChain*          pSwapChain = pEnv->GetSwapChain();
+    const SwapChainDesc& SCDesc     = pSwapChain->GetDesc();
+
+    ShaderCreateInfo ShaderCI;
+    ShaderCI.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
+    ShaderCI.ShaderCompiler = pEnv->GetDefaultCompiler(ShaderCI.SourceLanguage);
+    ShaderCI.Source         = R"(
+float4 VSMain(uint VertexID : SV_VertexID) : SV_Position
+{
+    return float4(VertexID == 1u ? 3.0 : -1.0, VertexID == 2u ? 3.0 : -1.0, 0.0, 1.0);
+}
+void PSMain(out float4 Color0 : SV_Target0, out float4 Color1 : SV_Target1)
+{
+    Color0 = float4(0, 0, 1, 1);
+    Color1 = float4(1, 0, 0, 1);
+})";
+
+    RefCntAutoPtr<IShader> pVS, pPS;
+    ShaderCI.EntryPoint = "VSMain";
+    ShaderCI.Desc       = {"Clear inactive render target VS", SHADER_TYPE_VERTEX, true};
+    pDevice->CreateShader(ShaderCI, &pVS);
+    ASSERT_NE(pVS, nullptr);
+    ShaderCI.EntryPoint = "PSMain";
+    ShaderCI.Desc       = {"Clear inactive render target PS", SHADER_TYPE_PIXEL, true};
+    pDevice->CreateShader(ShaderCI, &pPS);
+    ASSERT_NE(pPS, nullptr);
+
+    RenderPassDescX          RPDesc{"Render pass for the new framebuffer"};
+    RenderPassAttachmentDesc Attachment;
+    Attachment.Format       = SCDesc.ColorBufferFormat;
+    Attachment.InitialState = RESOURCE_STATE_RENDER_TARGET;
+    Attachment.FinalState   = RESOURCE_STATE_RENDER_TARGET;
+    SubpassDescX Subpass;
+    for (Uint32 rt = 0; rt < 2; ++rt)
+    {
+        RPDesc.AddAttachment(Attachment);
+        Subpass.AddRenderTarget({rt, RESOURCE_STATE_RENDER_TARGET});
+    }
+    RPDesc.AddSubpass(Subpass);
+    RefCntAutoPtr<IRenderPass> pRenderPass;
+    pDevice->CreateRenderPass(RPDesc, &pRenderPass);
+    ASSERT_NE(pRenderPass, nullptr);
+
+    GraphicsPipelineStateCreateInfo PSOCreateInfo;
+    PSOCreateInfo.PSODesc.Name = "Clear inactive render target";
+    PSOCreateInfo.pVS          = pVS;
+    PSOCreateInfo.pPS          = pPS;
+
+    GraphicsPipelineDesc& GraphicsPipeline = PSOCreateInfo.GraphicsPipeline;
+
+    GraphicsPipeline.RasterizerDesc.CullMode      = CULL_MODE_NONE;
+    GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
+    GraphicsPipeline.pRenderPass                  = pRenderPass;
+    RefCntAutoPtr<IPipelineState> pBothTargetsPSO;
+    pDevice->CreateGraphicsPipelineState(PSOCreateInfo, &pBothTargetsPSO);
+    ASSERT_NE(pBothTargetsPSO, nullptr);
+
+    GraphicsPipeline.pRenderPass                                      = nullptr;
+    GraphicsPipeline.NumRenderTargets                                 = 2;
+    GraphicsPipeline.RTVFormats[0]                                    = SCDesc.ColorBufferFormat;
+    GraphicsPipeline.RTVFormats[1]                                    = SCDesc.ColorBufferFormat;
+    GraphicsPipeline.BlendDesc.RenderTargets[1].RenderTargetWriteMask = COLOR_MASK_NONE;
+    RefCntAutoPtr<IPipelineState> pMaskedPSO;
+    pDevice->CreateGraphicsPipelineState(PSOCreateInfo, &pMaskedPSO);
+    ASSERT_NE(pMaskedPSO, nullptr);
+
+    const RefCntAutoPtr<ITexture> pRT0 = pEnv->CreateTexture("Active render target", SCDesc.ColorBufferFormat, BIND_RENDER_TARGET, SCDesc.Width, SCDesc.Height);
+    ASSERT_NE(pRT0, nullptr);
+
+    constexpr float ClearColor[] = {0, 1, 0, 1};
+    ReferenceClear(ClearColor);
+    ITextureView* pRTVs[] = {pRT0->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET), pSwapChain->GetCurrentBackBufferRTV()};
+    pContext->SetRenderTargets(_countof(pRTVs), pRTVs, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->ClearRenderTarget(pRTVs[1], nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->SetPipelineState(pMaskedPSO);
+    pContext->Draw({3, DRAW_FLAG_VERIFY_ALL});
+
+    // Creating another framebuffer must preserve the binding used by the clear.
+    FramebufferDescX FBDesc{"Framebuffer with reversed render targets"};
+    FBDesc.SetRenderPass(pRenderPass).AddAttachment(pRTVs[1]).AddAttachment(pRTVs[0]);
+    RefCntAutoPtr<IFramebuffer> pFramebuffer;
+    pDevice->CreateFramebuffer(FBDesc, &pFramebuffer);
+    ASSERT_NE(pFramebuffer, nullptr);
+
+    pContext->ClearRenderTarget(pRTVs[1], ClearColor, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->Draw({3, DRAW_FLAG_VERIFY_ALL});
+    pSwapChain->Present();
+
+    // The newly created framebuffer must still write RT1, replacing the first draw's blue with red.
+    constexpr float Red[] = {1, 0, 0, 1};
+    ReferenceClear(Red);
+    BeginRenderPassAttribs BeginRPInfo;
+    BeginRPInfo.pRenderPass         = pRenderPass;
+    BeginRPInfo.pFramebuffer        = pFramebuffer;
+    BeginRPInfo.StateTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    pContext->BeginRenderPass(BeginRPInfo);
+    pContext->SetPipelineState(pBothTargetsPSO);
+    pContext->Draw({3, DRAW_FLAG_VERIFY_ALL});
+    pContext->EndRenderPass();
+
+    RefCntAutoPtr<ITestingSwapChain> pTestingSwapChain{pSwapChain, IID_TestingSwapChain};
+    ASSERT_NE(pTestingSwapChain, nullptr);
+    pTestingSwapChain->CompareWithSnapshot(pRT0);
+}
 
 TEST(ClearRenderTargetTest, UnboundClearAfterClear)
 {

@@ -2093,6 +2093,8 @@ void DeviceContextWebGPUImpl::ClearAttachment(Int32                     RTIndex,
     }
 
     m_EncoderState.Invalidate(WebGPUEncoderState::CMD_ENCODER_STATE_PIPELINE_STATE);
+    // The attachment cleaner overwrites bind group 0 with its own uniform buffer binding.
+    m_BindInfo.StaleSRBMask |= m_BindInfo.ActiveSRBMask;
 }
 
 WGPURenderPassEncoder DeviceContextWebGPUImpl::PrepareForDraw(DRAW_FLAGS Flags)
