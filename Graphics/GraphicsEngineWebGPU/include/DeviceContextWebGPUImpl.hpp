@@ -432,6 +432,7 @@ private:
 
         Uint32     CmdEncoderUpToDateStates = CMD_ENCODER_STATE_NONE;
         bool       HasDynamicVertexBuffers  = false;
+        bool       ScissorEnabled           = false;
         VALUE_TYPE IndexType                = VT_UNDEFINED;
 
         std::array<Uint64, MAX_BUFFER_SLOTS> VertexBufferOffsets = []() {

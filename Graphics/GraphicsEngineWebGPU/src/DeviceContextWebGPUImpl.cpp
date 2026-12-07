@@ -2206,6 +2206,14 @@ void DeviceContextWebGPUImpl::CommitGraphicsPSO(WGPURenderPassEncoder CmdEncoder
 
     m_EncoderState.SetUpToDate(WebGPUEncoderState::CMD_ENCODER_STATE_PIPELINE_STATE);
 
+    // WebGPU keeps the scissor rectangle across pipeline changes. When scissoring
+    // is disabled, we use a rectangle covering the entire framebuffer.
+    if (m_EncoderState.ScissorEnabled != GraphicsPipeline.RasterizerDesc.ScissorEnable)
+    {
+        m_EncoderState.ScissorEnabled = GraphicsPipeline.RasterizerDesc.ScissorEnable;
+        m_EncoderState.Invalidate(WebGPUEncoderState::CMD_ENCODER_STATE_SCISSOR_RECTS);
+    }
+
     if (m_pPipelineState->GetNumBufferSlotsUsed() != 0)
         m_EncoderState.Invalidate(WebGPUEncoderState::CMD_ENCODER_STATE_VERTEX_BUFFERS); // Vertex buffers need to be reset
     else
@@ -2327,8 +2335,6 @@ void DeviceContextWebGPUImpl::CommitScissorRects(WGPURenderPassEncoder CmdEncode
 {
     DEV_CHECK_ERR(m_pPipelineState, "No pipeline state to commit!");
 
-    const bool ScissorEnabled = m_pPipelineState->GetGraphicsPipelineDesc().RasterizerDesc.ScissorEnable;
-
     bool UpdateScissorRects = false;
 
     auto UpdateWebGPUScissorRect = [&](const Rect& LHS, Rect& RHS) {
@@ -2352,7 +2358,7 @@ void DeviceContextWebGPUImpl::CommitScissorRects(WGPURenderPassEncoder CmdEncode
     };
 
     Uint32 NumScissors = 0;
-    if (ScissorEnabled)
+    if (m_EncoderState.ScissorEnabled)
     {
         NumScissors = m_NumScissorRects;
         for (Uint32 i = 0; i < NumScissors; ++i)

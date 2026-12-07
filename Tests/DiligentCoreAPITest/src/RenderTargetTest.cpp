@@ -293,6 +293,60 @@ protected:
 RenderTargetTest::Resources RenderTargetTest::sm_Resources;
 FastRandFloat               RenderTargetTest::sm_Rnd{31, 0.f, 1.f};
 
+// Verify that switching PSOs disables and restores scissoring on the same render target.
+// Draw two side-by-side triangles three times with scissoring enabled, disabled, then enabled
+// again. Only the middle draw should reach the right triangle, so the final image should
+// match a single unscissored draw with the reference colors.
+TEST_F(RenderTargetTest, ScissorEnable)
+{
+    GPUTestingEnvironment* pEnv       = GPUTestingEnvironment::GetInstance();
+    IDeviceContext*        pContext   = pEnv->GetDeviceContext();
+    ISwapChain*            pSwapChain = pEnv->GetSwapChain();
+    const SwapChainDesc&   SCDesc     = pSwapChain->GetDesc();
+
+    GraphicsPipelineStateCreateInfo PSOCreateInfo;
+    PSOCreateInfo.PSODesc.Name                                  = "RenderTargetTest.ScissorEnable";
+    PSOCreateInfo.GraphicsPipeline                              = sm_Resources.pPSO->GetGraphicsPipelineDesc();
+    PSOCreateInfo.GraphicsPipeline.RasterizerDesc.ScissorEnable = True;
+    PSOCreateInfo.pVS                                           = sm_Resources.pVS;
+    PSOCreateInfo.pPS                                           = sm_Resources.pPS;
+    RefCntAutoPtr<IPipelineState> pScissorPSO;
+    pEnv->GetDevice()->CreateGraphicsPipelineState(PSOCreateInfo, &pScissorPSO);
+    ASSERT_NE(pScissorPSO, nullptr);
+
+    // Only the unscissored draw should contribute to the right triangle.
+    auto Colors = RefColors;
+    Colors[3] = Colors[4] = Colors[5] = float4{1, 0, 0, 1};
+    RefCntAutoPtr<IBuffer> pScissorVB = pEnv->CreateBuffer({"Scissor test colors", sizeof(Colors), BIND_VERTEX_BUFFER}, Colors.data());
+    ASSERT_NE(pScissorVB, nullptr);
+
+    const float4 ClearColor{0, 0, 0, 1};
+    RenderReference(COLOR_MASK_ALL, ClearColor);
+
+    ITextureView* pRTV = pSwapChain->GetCurrentBackBufferRTV();
+    pContext->SetRenderTargets(1, &pRTV, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->ClearRenderTarget(pRTV, ClearColor.Data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+    auto Draw = [&](IPipelineState* pPSO, IBuffer* pVB) {
+        pContext->SetPipelineState(pPSO);
+        pContext->SetVertexBuffers(0, 1, &pVB, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, SET_VERTEX_BUFFERS_FLAG_RESET);
+        pContext->CommitShaderResources(sm_Resources.pSRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        pContext->Draw({6, DRAW_FLAG_VERIFY_ALL});
+    };
+
+    // Set the rectangle only once so that switching PSOs must disable and restore scissoring.
+    // The first draw clips the right triangle. If the second draw inherits the scissor,
+    // the right triangle stays black. If the last draw fails to restore the scissor,
+    // it overwrites the reference colors on the right with solid red.
+    const Rect LeftHalf{0, 0, static_cast<Int32>(SCDesc.Width / 2), static_cast<Int32>(SCDesc.Height)};
+    pContext->SetScissorRects(1, &LeftHalf, 0, 0);
+    Draw(pScissorPSO, pScissorVB);
+    Draw(sm_Resources.pPSO, sm_Resources.pColorsVB);
+    Draw(pScissorPSO, pScissorVB);
+
+    pSwapChain->Present();
+}
+
 TEST_F(RenderTargetTest, RenderTargetWriteMask)
 {
     GPUTestingEnvironment* pEnv       = GPUTestingEnvironment::GetInstance();
