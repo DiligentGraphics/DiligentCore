@@ -293,9 +293,9 @@ RenderTargetTest::Resources RenderTargetTest::sm_Resources;
 FastRandFloat               RenderTargetTest::sm_Rnd{31, 0.f, 1.f};
 
 // Verify that switching PSOs disables and restores scissoring on the same render target.
-// Draw two side-by-side triangles three times with scissoring enabled, disabled, then enabled
-// again. Only the middle draw should reach the right triangle, so the final image should
-// match a single unscissored draw with the reference colors.
+// The middle draw paints the left triangle white and the right triangle in its reference
+// colors. The final draw must restore the reference colors across the entire left triangle
+// without touching the right triangle.
 TEST_F(RenderTargetTest, ScissorEnable)
 {
     GPUTestingEnvironment* pEnv       = GPUTestingEnvironment::GetInstance();
@@ -313,11 +313,15 @@ TEST_F(RenderTargetTest, ScissorEnable)
     pEnv->GetDevice()->CreateGraphicsPipelineState(PSOCreateInfo, &pScissorPSO);
     ASSERT_NE(pScissorPSO, nullptr);
 
-    // Only the unscissored draw should contribute to the right triangle.
     auto Colors = RefColors;
     Colors[3] = Colors[4] = Colors[5] = float4{1, 0, 0, 1};
     RefCntAutoPtr<IBuffer> pScissorVB = pEnv->CreateBuffer({"Scissor test colors", sizeof(Colors), BIND_VERTEX_BUFFER}, Colors.data());
     ASSERT_NE(pScissorVB, nullptr);
+
+    Colors    = RefColors;
+    Colors[0] = Colors[1] = Colors[2]     = float4{1, 1, 1, 1};
+    RefCntAutoPtr<IBuffer> pUnscissoredVB = pEnv->CreateBuffer({"Unscissored draw colors", sizeof(Colors), BIND_VERTEX_BUFFER}, Colors.data());
+    ASSERT_NE(pUnscissoredVB, nullptr);
 
     const float4 ClearColor{0, 0, 0, 1};
     RenderReference(COLOR_MASK_ALL, ClearColor);
@@ -334,13 +338,13 @@ TEST_F(RenderTargetTest, ScissorEnable)
     };
 
     // Set the rectangle only once so that switching PSOs must disable and restore scissoring.
-    // The first draw clips the right triangle. If the second draw inherits the scissor,
-    // the right triangle stays black. If the last draw fails to restore the scissor,
-    // it overwrites the reference colors on the right with solid red.
+    // A stale scissor on the middle draw leaves the right triangle black. On the final draw,
+    // a scissor that is too small leaves white pixels on the left, and one that is too large
+    // paints red pixels on the right.
     const Rect LeftHalf{0, 0, static_cast<Int32>(SCDesc.Width / 2), static_cast<Int32>(SCDesc.Height)};
     pContext->SetScissorRects(1, &LeftHalf, 0, 0);
     Draw(pScissorPSO, pScissorVB);
-    Draw(sm_Resources.pPSO, sm_Resources.pColorsVB);
+    Draw(sm_Resources.pPSO, pUnscissoredVB);
     Draw(pScissorPSO, pScissorVB);
 
     pSwapChain->Present();
