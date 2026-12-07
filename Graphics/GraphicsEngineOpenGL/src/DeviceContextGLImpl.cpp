@@ -1622,7 +1622,9 @@ void DeviceContextGLImpl::Flush()
 
     glFlush();
 
-    m_BindInfo = {};
+    // Rebinding the same PSO must rebuild the active SRB mask cleared below.
+    m_pPipelineState = nullptr;
+    m_BindInfo       = {};
 }
 
 void DeviceContextGLImpl::FinishFrame()

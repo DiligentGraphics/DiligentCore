@@ -214,7 +214,7 @@ protected:
         pEnv->Reset();
     }
 
-    void RenderReference(COLOR_MASK Mask, const float4& ClearColor)
+    void RenderReference(COLOR_MASK Mask, const float4& ClearColor, std::array<float4, 6> Colors = RefColors)
     {
         GPUTestingEnvironment* pEnv       = GPUTestingEnvironment::GetInstance();
         IDeviceContext*        pContext   = pEnv->GetDeviceContext();
@@ -223,7 +223,6 @@ protected:
         RefCntAutoPtr<ITestingSwapChain> pTestingSwapChain{pSwapChain, IID_TestingSwapChain};
         ASSERT_NE(pTestingSwapChain, nullptr);
 
-        std::array<float4, 6> Colors = RefColors;
         for (float4& Color : Colors)
         {
             if ((Mask & COLOR_MASK_RED) == 0)
@@ -292,6 +291,141 @@ protected:
 
 RenderTargetTest::Resources RenderTargetTest::sm_Resources;
 FastRandFloat               RenderTargetTest::sm_Rnd{31, 0.f, 1.f};
+
+// Verify that switching PSOs disables and restores scissoring on the same render target.
+// The middle draw paints the left triangle white and the right triangle in its reference
+// colors. The final draw must restore the reference colors across the entire left triangle
+// without touching the right triangle.
+TEST_F(RenderTargetTest, ScissorEnable)
+{
+    GPUTestingEnvironment* pEnv       = GPUTestingEnvironment::GetInstance();
+    IDeviceContext*        pContext   = pEnv->GetDeviceContext();
+    ISwapChain*            pSwapChain = pEnv->GetSwapChain();
+    const SwapChainDesc&   SCDesc     = pSwapChain->GetDesc();
+
+    GraphicsPipelineStateCreateInfo PSOCreateInfo;
+    PSOCreateInfo.PSODesc.Name                                  = "RenderTargetTest.ScissorEnable";
+    PSOCreateInfo.GraphicsPipeline                              = sm_Resources.pPSO->GetGraphicsPipelineDesc();
+    PSOCreateInfo.GraphicsPipeline.RasterizerDesc.ScissorEnable = True;
+    PSOCreateInfo.pVS                                           = sm_Resources.pVS;
+    PSOCreateInfo.pPS                                           = sm_Resources.pPS;
+    RefCntAutoPtr<IPipelineState> pScissorPSO;
+    pEnv->GetDevice()->CreateGraphicsPipelineState(PSOCreateInfo, &pScissorPSO);
+    ASSERT_NE(pScissorPSO, nullptr);
+
+    auto Colors = RefColors;
+    Colors[3] = Colors[4] = Colors[5] = float4{1, 0, 0, 1};
+    RefCntAutoPtr<IBuffer> pScissorVB = pEnv->CreateBuffer({"Scissor test colors", sizeof(Colors), BIND_VERTEX_BUFFER}, Colors.data());
+    ASSERT_NE(pScissorVB, nullptr);
+
+    Colors    = RefColors;
+    Colors[0] = Colors[1] = Colors[2]     = float4{1, 1, 1, 1};
+    RefCntAutoPtr<IBuffer> pUnscissoredVB = pEnv->CreateBuffer({"Unscissored draw colors", sizeof(Colors), BIND_VERTEX_BUFFER}, Colors.data());
+    ASSERT_NE(pUnscissoredVB, nullptr);
+
+    const float4 ClearColor{0, 0, 0, 1};
+    RenderReference(COLOR_MASK_ALL, ClearColor);
+
+    ITextureView* pRTV = pSwapChain->GetCurrentBackBufferRTV();
+    pContext->SetRenderTargets(1, &pRTV, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->ClearRenderTarget(pRTV, ClearColor.Data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+    auto Draw = [&](IPipelineState* pPSO, IBuffer* pVB) {
+        pContext->SetPipelineState(pPSO);
+        pContext->SetVertexBuffers(0, 1, &pVB, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, SET_VERTEX_BUFFERS_FLAG_RESET);
+        pContext->CommitShaderResources(sm_Resources.pSRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        pContext->Draw({6, DRAW_FLAG_VERIFY_ALL});
+    };
+
+    // Set the rectangle only once so that switching PSOs must disable and restore scissoring.
+    // A stale scissor on the middle draw leaves the right triangle black. On the final draw,
+    // a scissor that is too small leaves white pixels on the left, and one that is too large
+    // paints red pixels on the right.
+    const Rect LeftHalf{0, 0, static_cast<Int32>(SCDesc.Width / 2), static_cast<Int32>(SCDesc.Height)};
+    pContext->SetScissorRects(1, &LeftHalf, 0, 0);
+    Draw(pScissorPSO, pScissorVB);
+    Draw(sm_Resources.pPSO, pUnscissoredVB);
+    Draw(pScissorPSO, pScissorVB);
+
+    pSwapChain->Present();
+}
+
+// Draw both triangles with a red texture, flush, then rebind the same PSO and
+// commit a green texture through the same SRB. Redraw only the left triangle.
+// The reference image has a green triangle on the left and a red one on the
+// right. If the second commit is skipped, both triangles remain red.
+TEST_F(RenderTargetTest, RebindTextureAfterFlush)
+{
+    GPUTestingEnvironment* pEnv       = GPUTestingEnvironment::GetInstance();
+    IDeviceContext*        pContext   = pEnv->GetDeviceContext();
+    ISwapChain*            pSwapChain = pEnv->GetSwapChain();
+
+    constexpr char PS[] = R"(
+Texture2D g_Texture;
+
+struct PSInput
+{
+    float4 Pos   : SV_POSITION;
+    float4 Color : COLOR;
+};
+
+float4 main(in PSInput PSIn) : SV_Target
+{
+    return PSIn.Color * g_Texture.Load(int3(0, 0, 0));
+}
+)";
+
+    RefCntAutoPtr<IShader> pPS = CreateShader("Rebind texture PS", PS, SHADER_TYPE_PIXEL);
+    ASSERT_NE(pPS, nullptr);
+
+    GraphicsPipelineStateCreateInfo PSOCreateInfo;
+    PSOCreateInfo.PSODesc.Name                               = "RenderTargetTest.RebindTextureAfterFlush";
+    PSOCreateInfo.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC;
+    PSOCreateInfo.GraphicsPipeline                           = sm_Resources.pPSO->GetGraphicsPipelineDesc();
+    PSOCreateInfo.pVS                                        = sm_Resources.pVS;
+    PSOCreateInfo.pPS                                        = pPS;
+    RefCntAutoPtr<IPipelineState> pPSO;
+    pEnv->GetDevice()->CreateGraphicsPipelineState(PSOCreateInfo, &pPSO);
+    ASSERT_NE(pPSO, nullptr);
+
+    RefCntAutoPtr<IShaderResourceBinding> pSRB;
+    pPSO->CreateShaderResourceBinding(&pSRB, true);
+    ASSERT_NE(pSRB, nullptr);
+    IShaderResourceVariable* pTexture = pSRB->GetVariableByName(SHADER_TYPE_PIXEL, "g_Texture");
+    ASSERT_NE(pTexture, nullptr);
+
+    constexpr Uint8 Red[]   = {255, 0, 0, 255};
+    constexpr Uint8 Green[] = {0, 255, 0, 255};
+    auto            pRed    = pEnv->CreateTexture("Red", TEX_FORMAT_RGBA8_UNORM, BIND_SHADER_RESOURCE, 1, 1, Red);
+    auto            pGreen  = pEnv->CreateTexture("Green", TEX_FORMAT_RGBA8_UNORM, BIND_SHADER_RESOURCE, 1, 1, Green);
+    ASSERT_NE(pRed, nullptr);
+    ASSERT_NE(pGreen, nullptr);
+
+    auto Colors = RefColors;
+    for (size_t i = 0; i < Colors.size(); ++i)
+        Colors[i] *= i < 3 ? float4{0, 1, 0, 1} : float4{1, 0, 0, 1};
+
+    const float4 ClearColor{0, 0, 0, 1};
+    RenderReference(COLOR_MASK_ALL, ClearColor, Colors);
+
+    ITextureView* pRTV = pSwapChain->GetCurrentBackBufferRTV();
+    pContext->SetRenderTargets(1, &pRTV, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->ClearRenderTarget(pRTV, ClearColor.Data(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    IBuffer* pVB = sm_Resources.pColorsVB;
+    pContext->SetVertexBuffers(0, 1, &pVB, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, SET_VERTEX_BUFFERS_FLAG_RESET);
+
+    auto Draw = [&](ITexture* pTex, Uint32 NumVertices) {
+        pContext->SetPipelineState(pPSO);
+        pTexture->Set(pTex->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+        pContext->CommitShaderResources(pSRB, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        pContext->Draw({NumVertices, DRAW_FLAG_VERIFY_ALL});
+    };
+    Draw(pRed, 6);
+    pContext->Flush();
+    Draw(pGreen, 3);
+
+    pSwapChain->Present();
+}
 
 TEST_F(RenderTargetTest, RenderTargetWriteMask)
 {
