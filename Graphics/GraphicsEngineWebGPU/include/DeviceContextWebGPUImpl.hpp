@@ -441,8 +441,16 @@ private:
             return InvalidOffsets;
         }();
 
-        std::array<Viewport, MAX_VIEWPORTS> Viewports    = {};
-        std::array<Rect, MAX_VIEWPORTS>     ScissorRects = {};
+        std::array<Viewport, MAX_VIEWPORTS> Viewports = {};
+
+        // Rect{} is a valid empty scissor and must be submitted on the first draw.
+        static constexpr Rect InvalidScissorRect{-1, -1, -1, -1};
+
+        std::array<Rect, MAX_VIEWPORTS> ScissorRects = []() {
+            std::array<Rect, MAX_VIEWPORTS> Rects;
+            Rects.fill(InvalidScissorRect);
+            return Rects;
+        }();
 
     } m_EncoderState;
 

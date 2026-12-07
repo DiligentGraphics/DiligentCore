@@ -2338,20 +2338,25 @@ void DeviceContextWebGPUImpl::CommitScissorRects(WGPURenderPassEncoder CmdEncode
     bool UpdateScissorRects = false;
 
     auto UpdateWebGPUScissorRect = [&](const Rect& LHS, Rect& RHS) {
-        const int ScissorWidth  = std::max(std::min(LHS.right - LHS.left, static_cast<Int32>(m_FramebufferWidth) - LHS.left), 0);
-        const int ScissorHeight = std::max(std::min(LHS.bottom - LHS.top, static_cast<Int32>(m_FramebufferHeight) - LHS.top), 0);
+        // Clamp both edges before subtracting to avoid overflow and keep even empty scissors in bounds.
+        const Int32 Width         = static_cast<Int32>(m_FramebufferWidth);
+        const Int32 Height        = static_cast<Int32>(m_FramebufferHeight);
+        const Int32 Left          = std::clamp(LHS.left, 0, Width);
+        const Int32 Top           = std::clamp(LHS.top, 0, Height);
+        const Int32 ScissorWidth  = std::clamp(LHS.right, Left, Width) - Left;
+        const Int32 ScissorHeight = std::clamp(LHS.bottom, Top, Height) - Top;
 
         // clang-format off
-        if (RHS.left   != LHS.left     ||
-            RHS.top    != LHS.top      ||
+        if (RHS.left   != Left         ||
+            RHS.top    != Top          ||
             RHS.right  != ScissorWidth ||
             RHS.bottom != ScissorHeight)
         // clang-format on
         {
             UpdateScissorRects = true;
 
-            RHS.left   = LHS.left;
-            RHS.top    = LHS.top;
+            RHS.left   = Left;
+            RHS.top    = Top;
             RHS.right  = ScissorWidth;
             RHS.bottom = ScissorHeight;
         }
@@ -2373,7 +2378,7 @@ void DeviceContextWebGPUImpl::CommitScissorRects(WGPURenderPassEncoder CmdEncode
     }
 
     for (Uint32 i = NumScissors; i < m_EncoderState.ScissorRects.size(); ++i)
-        m_EncoderState.ScissorRects[i] = Rect{};
+        m_EncoderState.ScissorRects[i] = WebGPUEncoderState::InvalidScissorRect;
 
     if (UpdateScissorRects)
     {
