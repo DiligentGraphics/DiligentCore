@@ -73,6 +73,7 @@ private:
     std::array<Uint32, 2> m_QuerySetIndices    = {QueryManagerWebGPU::InvalidIndex, QueryManagerWebGPU::InvalidIndex};
     QueryManagerWebGPU*   m_pQueryMgr          = nullptr;
     Uint64                m_QueryEndFenceValue = 0;
+    Uint64                m_RequiredReadbackId = 0;
 };
 
 } // namespace Diligent

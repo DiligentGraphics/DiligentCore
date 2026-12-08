@@ -743,6 +743,11 @@ void DeviceContextWebGPUImpl::MapBuffer(IBuffer*  pBuffer,
                                 "access and use MAP_FLAG_DO_NOT_WAIT flag.");
         }
         pMappedData = pBufferWebGPU->Map(MapType);
+#ifdef DILIGENT_DEBUG
+        // The base class tracks the attempted map, but a failed map has no matching UnmapBuffer.
+        if (pMappedData == nullptr)
+            TDeviceContextBase::UnmapBuffer(pBuffer, MapType);
+#endif
     }
     else if (MapType == MAP_WRITE)
     {
@@ -1260,7 +1265,12 @@ void DeviceContextWebGPUImpl::MapTextureSubresource(ITexture*                 pT
 
         const Uint64 DataSize = AlignUp(MipInfo.RowSize, TextureWebGPUImpl::ImageCopyBufferRowAlignment) * (MipInfo.StorageHeight / FmtAttribs.BlockHeight);
 
-        MappedData.pData       = pTextureWebGPU->Map(MapType, LocationOffset, DataSize);
+        MappedData.pData = pTextureWebGPU->Map(MapType, LocationOffset, DataSize);
+        if (!MappedData.pData)
+        {
+            MappedData = {};
+            return;
+        }
         MappedData.Stride      = AlignUp(MipInfo.RowSize, TextureWebGPUImpl::ImageCopyBufferRowAlignment);
         MappedData.DepthStride = MappedData.Stride * MipInfo.StorageHeight;
 
