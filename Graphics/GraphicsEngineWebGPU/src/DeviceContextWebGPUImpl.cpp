@@ -1538,11 +1538,21 @@ void DeviceContextWebGPUImpl::Flush()
         }
         m_SignaledFences.clear();
 
-        WGPUCommandBufferDescriptor wgpuCmdBufferDesc{};
-        WebGPUCommandBufferWrapper  wgpuCmdBuffer{wgpuCommandEncoderFinish(GetCommandEncoder(), &wgpuCmdBufferDesc)};
-        DEV_CHECK_ERR(wgpuCmdBuffer != nullptr, "Failed to finish command encoder");
+        if (m_wgpuCommandEncoder)
+        {
+            WGPUCommandBufferDescriptor wgpuCmdBufferDesc{};
+            WebGPUCommandBufferWrapper  wgpuCmdBuffer{wgpuCommandEncoderFinish(m_wgpuCommandEncoder, &wgpuCmdBufferDesc)};
+            DEV_CHECK_ERR(wgpuCmdBuffer != nullptr, "Failed to finish command encoder");
 
-        wgpuQueueSubmit(m_wgpuQueue, 1, &wgpuCmdBuffer.Get());
+            wgpuQueueSubmit(m_wgpuQueue, 1, &wgpuCmdBuffer.Get());
+            m_wgpuCommandEncoder.Reset(nullptr);
+        }
+        else
+        {
+            // Advance the queue for native uploads and resource retirement even without an encoder.
+            wgpuQueueSubmit(m_wgpuQueue, 0, nullptr);
+        }
+
         WGPUQueueWorkDoneCallbackInfo CallbackInfo{};
         CallbackInfo.mode       = DefaultWGPUCallbackMode;
         CallbackInfo.callback   = WorkDoneCallback;
@@ -1552,7 +1562,6 @@ void DeviceContextWebGPUImpl::Flush()
         // their buffer-mapping futures in ProcessAsyncReadback() below.
         // SyncPoints retains this point even if the queue callback has already run.
         SyncPoints.front()->SetFuture(Future);
-        m_wgpuCommandEncoder.Reset(nullptr);
 
         for (auto& PendingReadIt : m_PendingStagingReads)
         {
