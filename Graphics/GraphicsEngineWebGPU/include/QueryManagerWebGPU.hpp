@@ -62,6 +62,10 @@ public:
 
     WGPUQuerySet GetQuerySet(QUERY_TYPE Type) const;
 
+    Uint64 GetNextReadbackId(QUERY_TYPE Type) const { return m_QuerySets[Type]->GetNextReadbackId(); }
+
+    bool HasSuccessfulReadback(QUERY_TYPE Type, Uint64 ReadbackId) const { return m_QuerySets[Type]->HasSuccessfulReadback(ReadbackId); }
+
     Uint64 GetQueryResult(QUERY_TYPE Type, Uint32 Index) const;
 
     void ResolveQuerySet(RenderDeviceWebGPUImpl* pDevice, DeviceContextWebGPUImpl* pDeviceContext);

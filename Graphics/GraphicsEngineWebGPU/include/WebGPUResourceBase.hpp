@@ -60,9 +60,15 @@ public:
     void FlushPendingWrites(StagingBufferInfo& Buffer);
     void ProcessAsyncReadback(StagingBufferInfo& Buffer);
 
+    Uint64 GetNextReadbackId() const { return m_LastSubmittedReadbackId + 1; }
+    bool   HasSuccessfulReadback(Uint64 ReadbackId) const { return m_LastSuccessfulReadbackId >= ReadbackId; }
+
 protected:
     void* Map(MAP_TYPE MapType, Uint64 Offset);
     void  Unmap();
+
+    // A null source marks a failed staging readback.
+    void CompleteReadback(Uint64 ReadbackId, const void* pData);
 
 private:
     StagingBufferInfo* FindStagingWriteBuffer(WGPUDevice wgpuDevice);
@@ -81,8 +87,9 @@ private:
 
     std::vector<StagingBufferInfo> m_StagingBuffers;
 
-    Uint64 m_LastSubmittedReadbackId = 0;
-    Uint64 m_LastPublishedReadbackId = 0;
+    Uint64 m_LastSubmittedReadbackId  = 0;
+    Uint64 m_LastCompletedReadbackId  = 0;
+    Uint64 m_LastSuccessfulReadbackId = 0;
 
     static constexpr size_t MappedRangeAlignment = 4;
 

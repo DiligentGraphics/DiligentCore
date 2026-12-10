@@ -134,6 +134,9 @@ void* WebGPUResourceBase::Map(MAP_TYPE MapType, Uint64 Offset)
 
     if (MapType == MAP_READ)
     {
+        if (m_LastSuccessfulReadbackId < m_LastCompletedReadbackId)
+            return nullptr;
+
         m_MapState = MapState::Read;
         return &m_MappedData[static_cast<size_t>(Offset)];
     }
@@ -181,36 +184,44 @@ void WebGPUResourceBase::FlushPendingWrites(StagingBufferInfo& Buffer)
     m_StagingBuffers.clear();
 }
 
+void WebGPUResourceBase::CompleteReadback(Uint64 ReadbackId, const void* pData)
+{
+    // Callbacks may arrive out of order. A staging map requires the latest
+    // completion to have succeeded, but an earlier snapshot can still satisfy
+    // queries that ended before a later readback failed.
+    m_LastCompletedReadbackId = std::max(m_LastCompletedReadbackId, ReadbackId);
+    if (pData != nullptr && !HasSuccessfulReadback(ReadbackId))
+    {
+        memcpy(m_MappedData.data(), pData, m_MappedData.size());
+        m_LastSuccessfulReadbackId = ReadbackId;
+    }
+}
+
 void WebGPUResourceBase::ProcessAsyncReadback(StagingBufferInfo& Buffer)
 {
     auto MapAsyncCallback = [](WGPUMapAsyncStatus MapStatus, WGPUStringView Message, void* pUserData, void* pUserData2) {
         VERIFY_EXPR(pUserData != nullptr);
-        StagingBufferInfo& BufferInfo = *static_cast<StagingBufferInfo*>(pUserData);
+        StagingBufferInfo&  BufferInfo = *static_cast<StagingBufferInfo*>(pUserData);
+        WebGPUResourceBase& Resource   = BufferInfo.Resource;
 
         if (MapStatus == WGPUMapAsyncStatus_Success)
         {
-            WebGPUResourceBase& Resource = BufferInfo.Resource;
-            // Waiting on a specific future can deliver a newer mapping before an older one.
-            // Only publish data newer than the last successful copy, while still completing
-            // cleanup and signaling for every readback.
-            if (BufferInfo.ReadbackId > Resource.m_LastPublishedReadbackId)
+            // Emdawn copies the entire mapped range into Wasm memory. Skip that
+            // work if a newer successful readback has already published its data.
+            if (!Resource.HasSuccessfulReadback(BufferInfo.ReadbackId))
             {
                 // Do NOT use WGPU_WHOLE_MAP_SIZE due to https://github.com/emscripten-core/emscripten/issues/20538
-                const size_t MappedDataSize = Resource.m_MappedData.size();
-                if (const void* pData = wgpuBufferGetConstMappedRange(BufferInfo.wgpuBuffer, 0, AlignUp(MappedDataSize, MappedRangeAlignment)))
-                {
-                    memcpy(Resource.m_MappedData.data(), pData, MappedDataSize);
-                    Resource.m_LastPublishedReadbackId = BufferInfo.ReadbackId;
-                }
-                else
-                {
-                    UNEXPECTED("Mapped range is null");
-                }
+                const size_t Size  = AlignUp(Resource.m_MappedData.size(), MappedRangeAlignment);
+                const void*  pData = wgpuBufferGetConstMappedRange(BufferInfo.wgpuBuffer, 0, Size);
+                Resource.CompleteReadback(BufferInfo.ReadbackId, pData);
+                if (!pData)
+                    LOG_DEBUG_MESSAGE(DEBUG_MESSAGE_SEVERITY_ERROR, "WebGPU: Staging readback mapped range is null");
             }
             wgpuBufferUnmap(BufferInfo.wgpuBuffer.Get());
         }
         else
         {
+            Resource.CompleteReadback(BufferInfo.ReadbackId, nullptr);
             LOG_DEBUG_MESSAGE(DEBUG_MESSAGE_SEVERITY_ERROR, "WebGPU: Failed to map staging readback buffer: ", WGPUStringViewToString(Message));
         }
 

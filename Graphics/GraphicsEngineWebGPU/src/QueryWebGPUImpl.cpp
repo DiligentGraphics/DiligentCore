@@ -96,7 +96,8 @@ bool QueryWebGPUImpl::GetData(void* pData, Uint32 DataSize, bool AutoInvalidate)
 
     VERIFY_EXPR(m_pDevice->GetNumImmediateContexts() == 1);
     DeviceContextWebGPUImpl* pContext = m_pDevice->GetImmediateContext(0);
-    if (pContext->GetCompletedFenceValue() >= m_QueryEndFenceValue)
+    if (pContext->GetCompletedFenceValue() >= m_QueryEndFenceValue &&
+        m_pQueryMgr->HasSuccessfulReadback(m_Desc.Type, m_RequiredReadbackId))
     {
         switch (m_Desc.Type)
         {
@@ -182,7 +183,10 @@ bool QueryWebGPUImpl::OnEndQuery(DeviceContextWebGPUImpl* pContext)
         return false;
     }
 
+    // Each submission resolves the whole set while this query owns its slots.
+    // A successful snapshot from this submission or any later one is sufficient.
     m_QueryEndFenceValue = pContext->GetNextFenceValue();
+    m_RequiredReadbackId = m_pQueryMgr->GetNextReadbackId(m_Desc.Type);
     return true;
 }
 
