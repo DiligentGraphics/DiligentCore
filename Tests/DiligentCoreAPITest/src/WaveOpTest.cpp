@@ -39,7 +39,7 @@ namespace Diligent
 namespace
 {
 
-void TestCompileWaveOpShaderHLSL(bool NonUniformControlFlow)
+void TestCompileWaveOpShaderHLSL(SHADER_COMPILER ShaderCompiler, bool NonUniformControlFlow)
 {
     auto* const pEnv    = GPUTestingEnvironment::GetInstance();
     auto* const pDevice = pEnv->GetDevice();
@@ -52,11 +52,11 @@ void TestCompileWaveOpShaderHLSL(bool NonUniformControlFlow)
 
     const auto& WaveOpProps    = pDevice->GetAdapterInfo().WaveOp;
     auto        WaveOpFeatures = WaveOpProps.Features;
-    if (!DeviceInfo.IsWebGPUDevice())
+    if (ShaderCompiler == SHADER_COMPILER_DXC)
     {
-        if (!pEnv->HasDXCompiler())
+        if (DeviceInfo.IsWebGPUDevice() || !pEnv->HasDXCompiler())
         {
-            GTEST_SKIP() << "This backend requires DXC to compile HLSL wave operations";
+            GTEST_SKIP() << "DXC is not available";
         }
         if (pEnv->GetDXCompilerVersion() < Version{1, 5})
         {
@@ -64,6 +64,17 @@ void TestCompileWaveOpShaderHLSL(bool NonUniformControlFlow)
             //      opcode 'QuadReadAcross' should only be used in 'Pixel Shader'
             WaveOpFeatures &= ~WAVE_FEATURE_QUAD;
         }
+    }
+    else if (ShaderCompiler == SHADER_COMPILER_GLSLANG)
+    {
+#if DILIGENT_NO_GLSLANG
+        GTEST_SKIP() << "glslang is not available in this build";
+#else
+        if (!DeviceInfo.IsVulkanDevice() && !DeviceInfo.IsWebGPUDevice())
+        {
+            GTEST_SKIP() << "This test requires Vulkan or WebGPU";
+        }
+#endif
     }
 
     if (NonUniformControlFlow && (WaveOpFeatures & WAVE_FEATURE_ARITHMETIC) == 0)
@@ -141,7 +152,7 @@ void main(uint DTid : SV_DispatchThreadID)
 
     ShaderCreateInfo ShaderCI;
     ShaderCI.SourceLanguage  = SHADER_SOURCE_LANGUAGE_HLSL;
-    ShaderCI.ShaderCompiler  = SHADER_COMPILER_DXC;
+    ShaderCI.ShaderCompiler  = ShaderCompiler;
     ShaderCI.HLSLVersion     = {6, 0};
     ShaderCI.Desc.ShaderType = SHADER_TYPE_COMPUTE;
     ShaderCI.Desc.Name       = "Wave op test - CS";
@@ -163,19 +174,28 @@ void main(uint DTid : SV_DispatchThreadID)
     ASSERT_NE(pPSO, nullptr);
 }
 
-
 } // namespace
 
-TEST(WaveOpTest, CompileShader_HLSL)
+TEST(WaveOpTest, CompileShader_HLSL_DXC)
 {
-    TestCompileWaveOpShaderHLSL(false);
+    TestCompileWaveOpShaderHLSL(SHADER_COMPILER_DXC, false);
 }
 
-TEST(WaveOpTest, CompileShader_HLSL_NonUniformControlFlow)
+TEST(WaveOpTest, CompileShader_HLSL_DXC_NonUniformControlFlow)
+{
+    TestCompileWaveOpShaderHLSL(SHADER_COMPILER_DXC, true);
+}
+
+TEST(WaveOpTest, CompileShader_HLSL_GLSLang)
+{
+    TestCompileWaveOpShaderHLSL(SHADER_COMPILER_GLSLANG, false);
+}
+
+TEST(WaveOpTest, CompileShader_HLSL_GLSLang_NonUniformControlFlow)
 {
     // On WebGPU, shader creation converts SPIR-V to WGSL, and pipeline creation
     // remaps the WGSL resources. Both steps must preserve divergent wave operations.
-    TestCompileWaveOpShaderHLSL(true);
+    TestCompileWaveOpShaderHLSL(SHADER_COMPILER_GLSLANG, true);
 }
 
 
