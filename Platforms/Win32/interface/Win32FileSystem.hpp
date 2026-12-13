@@ -27,11 +27,8 @@
 
 #pragma once
 
-#include <memory>
 #include "../../Basic/interface/BasicFileSystem.hpp"
 #include "../../Basic/interface/StandardFile.hpp"
-
-#define FILE_DIALOG_SUPPORTED 1
 
 namespace Diligent
 {
@@ -60,9 +57,6 @@ public:
 
     static SearchFilesResult Search(const Char* SearchPattern);
     static SearchFilesResult SearchRecursive(const FileSystemLocation& Directory, const Char* SearchPattern);
-
-    static std::string FileDialog(const FileDialogAttribs& DialogAttribs);
-    static std::string OpenFolderDialog(const char* Title);
 
     static std::string GetCurrentDirectory();
     static std::string GetLocalAppDataDirectory(const char* AppName = nullptr, bool Create = true);

@@ -27,17 +27,11 @@
 
 #pragma once
 
-#include <memory>
-#include <vector>
 #include <string>
 
 #include "../../Basic/interface/BasicFileSystem.hpp"
 #include "../../Basic/interface/StandardFile.hpp"
 #include "../../Linux/interface/LinuxFileSystem.hpp"
-
-#if PLATFORM_MACOS
-#    define FILE_DIALOG_SUPPORTED 1
-#endif
 
 namespace Diligent
 {
@@ -52,10 +46,6 @@ public:
     static bool FileExists(const FileSystemLocation& Location);
 
     static std::string FindResource(const std::string& FilePath);
-
-#if FILE_DIALOG_SUPPORTED
-    static std::string FileDialog(const FileDialogAttribs& DialogAttribs);
-#endif
 
 #if PLATFORM_IOS || PLATFORM_TVOS || PLATFORM_VISIONOS
     static std::string GetLocalAppDataDirectory(const char* AppName = nullptr, bool Create = true);

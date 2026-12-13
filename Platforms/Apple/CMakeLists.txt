@@ -29,7 +29,10 @@ set(SOURCE
 )
 
 if(PLATFORM_MACOS)
-	list(APPEND SOURCE src/MacOSNativeWindow.mm)
+    list(APPEND SOURCE
+        src/MacOSNativeWindow.mm
+        src/AppleFileDialog.mm
+    )
 endif()
 
 add_library(Diligent-ApplePlatform ${SOURCE} ${INTERFACE} ${PLATFORM_INTERFACE_HEADERS})

@@ -28,6 +28,10 @@ endif()
 list(APPEND SOURCE src/BasicFileSystemLocation.cpp)
 list(APPEND INTERFACE interface/BasicFileSystemLocation.hpp)
 
+if(NOT (PLATFORM_WIN32 OR PLATFORM_MACOS))
+    list(APPEND SOURCE src/BasicFileDialog.cpp)
+endif()
+
 add_library(Diligent-BasicPlatform STATIC ${SOURCE} ${INTERFACE} ${INCLUDE})
 set_common_target_properties(Diligent-BasicPlatform)
 
