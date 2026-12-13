@@ -505,6 +505,81 @@ float4 main() : SV_TARGET
     }
 }
 
+TEST(DXCompilerTest, RemapBindingsPS_Globals)
+{
+    const std::string ShaderSource = R"hlsl(
+// Global-scope uniforms are placed in the implicit $Globals constant buffer
+float4 g_Tint;
+
+Texture2D    g_Tex;
+SamplerState g_TexSampler;
+
+float4 main(float2 uv : TEXCOORD0) : SV_TARGET
+{
+    return g_Tex.Sample(g_TexSampler, uv) * g_Tint;
+}
+)hlsl";
+
+    auto pDXC = CreateDXCompiler(DXCompilerTarget::Direct3D12, 0, nullptr);
+    ASSERT_TRUE(pDXC);
+
+    auto MaxSM = pDXC->GetMaxShaderModel();
+    if (MaxSM > ShaderVersion{6, 6})
+    {
+        LOG_WARNING_MESSAGE("DXC reports maximum shader model ", MaxSM.Major, "_", MaxSM.Minor, ", but only up to 6_6 is expected by the test");
+        MaxSM = ShaderVersion{6, 6};
+    }
+
+    for (Uint32 MinorVersion = 0; MinorVersion <= MaxSM.Minor; ++MinorVersion)
+    {
+        std::wstring Profile = L"ps_6_" + std::to_wstring(MinorVersion);
+        LOG_INFO_MESSAGE("Testing shader profile ", NarrowString(Profile));
+
+        IDXCompiler::CompileAttribs CA;
+        CA.Source       = ShaderSource.c_str();
+        CA.SourceLength = static_cast<Uint32>(ShaderSource.length());
+        CA.EntryPoint   = L"main";
+        CA.Profile      = Profile.c_str();
+        CA.pArgs        = DXCArgs;
+        CA.ArgsCount    = _countof(DXCArgs);
+
+        CComPtr<IDxcBlob> pDXIL, pOutput;
+        CA.ppBlobOut        = &pDXIL.p;
+        CA.ppCompilerOutput = &pOutput.p;
+        pDXC->Compile(CA);
+        ASSERT_TRUE(pDXIL) << (pOutput ? std::string{reinterpret_cast<const char*>(pOutput->GetBufferPointer()), pOutput->GetBufferSize()} : "");
+
+        IDXCompiler::TResourceBindingMap BindigMap;
+        // clang-format off
+        BindigMap["$Globals"]     = { 12, 3, 1, SHADER_RESOURCE_TYPE_CONSTANT_BUFFER};
+        BindigMap["g_Tex"]        = {101, 1, 1, SHADER_RESOURCE_TYPE_TEXTURE_SRV    };
+        BindigMap["g_TexSampler"] = {  2, 2, 1, SHADER_RESOURCE_TYPE_SAMPLER        };
+        // clang-format on
+
+        CComPtr<IDxcBlob> pRemappedDXIL;
+        pDXC->RemapResourceBindings(BindigMap, pDXIL, &pRemappedDXIL);
+        ASSERT_TRUE(pRemappedDXIL);
+
+        CComPtr<ID3D12ShaderReflection> pReflection;
+        pDXC->GetD3D12ShaderReflection(pRemappedDXIL, &pReflection);
+        ASSERT_TRUE(pReflection);
+
+        D3D12_SHADER_INPUT_BIND_DESC BindDesc = {};
+        EXPECT_HRESULT_SUCCEEDED(pReflection->GetResourceBindingDescByName("$Globals", &BindDesc));
+        EXPECT_EQ(BindDesc.Type, D3D_SIT_CBUFFER);
+        EXPECT_EQ(BindDesc.BindPoint, 12U);
+        EXPECT_EQ(BindDesc.Space, 3U);
+
+        EXPECT_HRESULT_SUCCEEDED(pReflection->GetResourceBindingDescByName("g_Tex", &BindDesc));
+        EXPECT_EQ(BindDesc.BindPoint, 101U);
+        EXPECT_EQ(BindDesc.Space, 1U);
+
+        EXPECT_HRESULT_SUCCEEDED(pReflection->GetResourceBindingDescByName("g_TexSampler", &BindDesc));
+        EXPECT_EQ(BindDesc.BindPoint, 2U);
+        EXPECT_EQ(BindDesc.Space, 2U);
+    }
+}
+
 TEST(DXCompilerTest, RemapBindingsPS_2)
 {
     const std::string ShaderSource = R"hlsl(
