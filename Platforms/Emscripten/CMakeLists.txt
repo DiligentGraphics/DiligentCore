@@ -16,6 +16,7 @@ set(SOURCE
     src/EmscriptenFileSystem.cpp
     src/EmscriptenPlatformMisc.cpp
     ../Linux/src/LinuxFileSystem.cpp
+    ../Linux/src/LinuxDirectoryIterator.cpp
 )
 
 add_library(Diligent-EmscriptenPlatform ${SOURCE} ${INTERFACE} ${PLATFORM_INTERFACE_HEADERS})

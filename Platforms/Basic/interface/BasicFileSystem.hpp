@@ -29,6 +29,7 @@
 
 #include <string_view>
 #include <vector>
+#include <functional>
 #include <utility>
 
 #include "../../../Primitives/interface/BasicTypes.h"
@@ -122,6 +123,9 @@ public:
 
     static BasicFile* OpenFile(const FileOpenAttribs& OpenAttribs);
 
+    static bool EnumerateFiles(const FileSystemLocation&                             Directory,
+                               bool                                                  IsRecursive,
+                               const std::function<bool(const FileSystemLocation&)>& VisitFile);
     static void ReleaseFile(BasicFile*);
 
     static bool FileExists(const FileSystemLocation& Location);

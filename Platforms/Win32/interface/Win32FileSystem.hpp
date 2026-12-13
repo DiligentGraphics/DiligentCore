@@ -27,6 +27,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include "../../Basic/interface/BasicFileSystem.hpp"
 #include "../../Basic/interface/StandardFile.hpp"
 
@@ -57,6 +59,10 @@ public:
 
     static SearchFilesResult Search(const Char* SearchPattern);
     static SearchFilesResult SearchRecursive(const FileSystemLocation& Directory, const Char* SearchPattern);
+
+    static bool EnumerateFiles(const FileSystemLocation&                             Directory,
+                               bool                                                  IsRecursive,
+                               const std::function<bool(const FileSystemLocation&)>& VisitFile);
 
     static std::string GetCurrentDirectory();
     static std::string GetLocalAppDataDirectory(const char* AppName = nullptr, bool Create = true);

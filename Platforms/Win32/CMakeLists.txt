@@ -16,6 +16,7 @@ set(INCLUDE
 
 set(SOURCE
     src/Win32Debug.cpp
+    src/Win32DirectoryIterator.cpp
     src/Win32FileDialog.cpp
     src/Win32FileSystem.cpp
     src/Win32PlatformMisc.cpp

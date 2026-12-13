@@ -26,6 +26,7 @@ set(SOURCE
     src/AppleFileSystem.mm
     src/ApplePlatformMisc.cpp
     ../Linux/src/LinuxFileSystem.cpp
+    ../Linux/src/LinuxDirectoryIterator.cpp
 )
 
 if(PLATFORM_MACOS)

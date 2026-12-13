@@ -74,6 +74,12 @@ BasicFile* BasicFileSystem::OpenFile(const FileOpenAttribs& OpenAttribs)
     return nullptr;
 }
 
+bool BasicFileSystem::EnumerateFiles(const FileSystemLocation&, bool, const std::function<bool(const FileSystemLocation&)>&)
+{
+    UNSUPPORTED("Not implemented");
+    return false;
+}
+
 void BasicFileSystem::ReleaseFile(BasicFile* pFile)
 {
     if (pFile)

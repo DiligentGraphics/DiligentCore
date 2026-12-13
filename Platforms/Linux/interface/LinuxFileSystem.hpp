@@ -44,6 +44,10 @@ struct LinuxFileSystem : public BasicFileSystem
 public:
     static LinuxFile* OpenFile(const FileOpenAttribs& OpenAttribs);
 
+    static bool EnumerateFiles(const FileSystemLocation&                             Directory,
+                               bool                                                  IsRecursive,
+                               const std::function<bool(const FileSystemLocation&)>& VisitFile);
+
     static bool FileExists(const FileSystemLocation& Location);
     static bool PathExists(const FileSystemLocation& Location);
     static bool IsDirectory(const FileSystemLocation& Location);

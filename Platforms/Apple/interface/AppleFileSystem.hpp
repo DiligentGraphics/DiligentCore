@@ -27,6 +27,7 @@
 
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include "../../Basic/interface/BasicFileSystem.hpp"
