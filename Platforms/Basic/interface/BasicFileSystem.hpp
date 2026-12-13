@@ -29,8 +29,11 @@
 
 #include <string_view>
 #include <vector>
+#include <utility>
+
 #include "../../../Primitives/interface/BasicTypes.h"
 #include "../../../Primitives/interface/FlagEnum.h"
+#include "../../interface/FileSystemLocation.hpp"
 
 namespace Diligent
 {
@@ -62,12 +65,22 @@ enum class PathRootType
 
 struct FileOpenAttribs
 {
-    const Char*     strFilePath;
-    EFileAccessMode AccessMode;
-    FileOpenAttribs(const Char*     Path   = nullptr,
-                    EFileAccessMode Access = EFileAccessMode::Read) :
-        strFilePath{Path},
+    FileSystemLocation Location;
+    EFileAccessMode    AccessMode = EFileAccessMode::Read;
+
+    FileOpenAttribs(FileSystemLocation _Location = {},
+                    EFileAccessMode    Access    = EFileAccessMode::Read) :
+        Location{std::move(_Location)},
         AccessMode{Access}
+    {}
+
+    // Preserve implicit conversion at APIs accepting FileOpenAttribs directly.
+    FileOpenAttribs(const Char* Path, EFileAccessMode Access = EFileAccessMode::Read) :
+        FileOpenAttribs{FileSystemLocation{Path}, Access}
+    {}
+
+    FileOpenAttribs(String Path, EFileAccessMode Access = EFileAccessMode::Read) :
+        FileOpenAttribs{FileSystemLocation{std::move(Path)}, Access}
     {}
 };
 
@@ -83,9 +96,8 @@ protected:
     String GetOpenModeStr();
 
     const String          m_Path;
-    const FileOpenAttribs m_OpenAttribs;
+    const EFileAccessMode m_AccessMode;
 };
-
 
 enum FILE_DIALOG_FLAGS : Uint32
 {
@@ -161,10 +173,11 @@ public:
 
     using SearchFilesResult = std::vector<FindFileData>;
 
-    static BasicFile* OpenFile(FileOpenAttribs& OpenAttribs);
-    static void       ReleaseFile(BasicFile*);
+    static BasicFile* OpenFile(const FileOpenAttribs& OpenAttribs);
 
-    static bool FileExists(const Char* strFilePath);
+    static void ReleaseFile(BasicFile*);
+
+    static bool FileExists(const FileSystemLocation& Location);
 
     static void SetWorkingDirectory(const Char* strWorkingDir) { m_strWorkingDirectory = strWorkingDir; }
 

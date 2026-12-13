@@ -38,16 +38,8 @@ namespace Diligent
 String BasicFileSystem::m_strWorkingDirectory;
 
 BasicFile::BasicFile(const FileOpenAttribs& OpenAttribs) :
-    m_Path //
-    {
-        [](const Char* strPath) //
-        {
-            String Path = strPath != nullptr ? strPath : "";
-            BasicFileSystem::CorrectSlashes(Path);
-            return Path;
-        }(OpenAttribs.strFilePath) //
-    },
-    m_OpenAttribs{m_Path.c_str(), OpenAttribs.AccessMode}
+    m_Path{OpenAttribs.Location.GetDisplayName()},
+    m_AccessMode{OpenAttribs.AccessMode}
 {
 }
 
@@ -58,7 +50,7 @@ BasicFile::~BasicFile()
 String BasicFile::GetOpenModeStr()
 {
     std::string OpenModeStr;
-    switch (m_OpenAttribs.AccessMode)
+    switch (m_AccessMode)
     {
         // clang-format off
         case EFileAccessMode::Read:            OpenModeStr += 'r'; break;
@@ -77,7 +69,7 @@ String BasicFile::GetOpenModeStr()
     return OpenModeStr;
 }
 
-BasicFile* BasicFileSystem::OpenFile(FileOpenAttribs& OpenAttribs)
+BasicFile* BasicFileSystem::OpenFile(const FileOpenAttribs& OpenAttribs)
 {
     return nullptr;
 }
@@ -88,7 +80,7 @@ void BasicFileSystem::ReleaseFile(BasicFile* pFile)
         delete pFile;
 }
 
-bool BasicFileSystem::FileExists(const Char* strFilePath)
+bool BasicFileSystem::FileExists(const FileSystemLocation&)
 {
     return false;
 }

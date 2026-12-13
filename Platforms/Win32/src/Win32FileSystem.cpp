@@ -26,6 +26,8 @@
  */
 
 #include "Win32FileSystem.hpp"
+
+#include "DebugUtilities.hpp"
 #include "Errors.hpp"
 #include "../../Common/interface/StringTools.hpp"
 #include "../../Basic/include/SearchRecursive.inl"
@@ -41,16 +43,16 @@ namespace Diligent
 
 static bool CreateDirectoryImpl(const Diligent::Char* strPath);
 
-bool WindowsFileSystem::CreateDirectory(const Diligent::Char* strPath)
+bool WindowsFileSystem::CreateDirectory(const FileSystemLocation& Location)
 {
-    return CreateDirectoryImpl(strPath);
+    return CreateDirectoryImpl(Location.GetPath());
 }
 
 static void DeleteFileImpl(const Diligent::Char* strPath);
 
-void WindowsFileSystem::DeleteFile(const Diligent::Char* strPath)
+void WindowsFileSystem::DeleteFile(const FileSystemLocation& Location)
 {
-    DeleteFileImpl(strPath);
+    DeleteFileImpl(Location.GetPath());
 }
 
 static std::string GetCurrentDirectoryImpl();
@@ -86,6 +88,9 @@ class WindowsPathHelper
 public:
     explicit WindowsPathHelper(const char* Path)
     {
+        if (Path[0] == '\0')
+            return;
+
         // NOTE: the MAX_PATH limitation apparently applies to the total path length.
         //       For a relative path, it also counts the implicit current directory part.
         //       As there is no reliable way to check if we will exceed the limit,
@@ -183,6 +188,8 @@ public:
 
     errno_t fopen(FILE** ppFile, const char* Mode) const
     {
+        if (m_LongPathW.empty())
+            return EINVAL;
         return _wfopen_s(ppFile, m_LongPathW.c_str(), WidenString(Mode).c_str());
     }
 
@@ -201,6 +208,8 @@ public:
     std::wstring operator/(const wchar_t* Path) const
     {
         auto Res = m_LongPathW;
+        if (Res.empty())
+            return {};
         if (Res.back() != L'\\')
             Res.push_back(L'\\');
         Res.append(Path);
@@ -231,7 +240,7 @@ WindowsFile::WindowsFile(const FileOpenAttribs& OpenAttribs) :
     VERIFY_EXPR(m_pFile == nullptr);
     const auto ModeStr = GetOpenModeStr();
 
-    const WindowsPathHelper WndPath{m_OpenAttribs.strFilePath};
+    const WindowsPathHelper WndPath{m_Path.c_str()};
     for (;;)
     {
         const auto err = WndPath.fopen(&m_pFile, ModeStr.c_str());
@@ -250,7 +259,7 @@ WindowsFile::WindowsFile(const FileOpenAttribs& OpenAttribs) :
         {
             char errstr[128];
             strerror_s(errstr, _countof(errstr), err);
-            LOG_ERROR_AND_THROW("Failed to open file ", m_OpenAttribs.strFilePath,
+            LOG_ERROR_AND_THROW("Failed to open file ", m_Path.c_str(),
                                 "\nThe following error occurred: ", errstr);
         }
     }
@@ -270,9 +279,9 @@ WindowsFile* WindowsFileSystem::OpenFile(const FileOpenAttribs& OpenAttribs)
     return pFile;
 }
 
-bool WindowsFileSystem::FileExists(const Char* strFilePath)
+bool WindowsFileSystem::FileExists(const FileSystemLocation& Location)
 {
-    const WindowsPathHelper WndPath{strFilePath};
+    const WindowsPathHelper WndPath{Location.GetPath()};
 
     if (!WndPath.PathFileExists_())
         return false;
@@ -286,7 +295,7 @@ bool WindowsFileSystem::FileExists(const Char* strFilePath)
 
 static bool CreateDirectoryImpl(const Char* strPath)
 {
-    if (strPath == nullptr || strPath[0] == '\0')
+    if (strPath[0] == '\0')
     {
         UNEXPECTED("Path must not be null or empty");
         return false;
@@ -337,10 +346,10 @@ inline bool IsDblDot(const CharType Name[])
     return Name[0] == CharType{'.'} && Name[1] == CharType{'.'} && Name[2] == 0;
 }
 
-void WindowsFileSystem::ClearDirectory(const Char* strPath, bool Recursive)
+void WindowsFileSystem::ClearDirectory(const FileSystemLocation& Location, bool Recursive)
 {
     // Find the first file in the directory.
-    WindowsPathHelper Directory{strPath};
+    WindowsPathHelper Directory{Location.GetPath()};
 
     const auto SearchPattern = Directory / L"*";
 
@@ -398,21 +407,21 @@ static void DeleteFileImpl(const Char* strPath)
     }
 }
 
-void WindowsFileSystem::DeleteDirectory(const Char* strPath)
+void WindowsFileSystem::DeleteDirectory(const FileSystemLocation& Location)
 {
-    ClearDirectory(strPath, true);
+    ClearDirectory(Location, true);
 
-    const WindowsPathHelper WndPath{strPath};
+    const WindowsPathHelper WndPath{Location.GetPath()};
     if (!WndPath.RemoveDirectory_())
     {
-        LOG_ERROR_MESSAGE("Failed to remove directory '", strPath, "'. Error code: ", GetLastError());
+        LOG_ERROR_MESSAGE("Failed to remove directory '", Location.GetDisplayName(), "'. Error code: ", GetLastError());
     }
 }
 
 
-bool WindowsFileSystem::PathExists(const Char* strPath)
+bool WindowsFileSystem::PathExists(const FileSystemLocation& Location)
 {
-    const WindowsPathHelper WndPath{strPath};
+    const WindowsPathHelper WndPath{Location.GetPath()};
     return WndPath.PathFileExists_();
 }
 
@@ -455,9 +464,9 @@ WindowsFileSystem::SearchFilesResult WindowsFileSystem::Search(const Char* Searc
     return SearchRes;
 }
 
-WindowsFileSystem::SearchFilesResult WindowsFileSystem::SearchRecursive(const Char* Dir, const Char* SearchPattern)
+WindowsFileSystem::SearchFilesResult WindowsFileSystem::SearchRecursive(const FileSystemLocation& Directory, const Char* SearchPattern)
 {
-    return Diligent::SearchRecursive<WindowsFileSystem>(Dir, SearchPattern);
+    return Diligent::SearchRecursive<WindowsFileSystem>(Directory.GetPath(), SearchPattern);
 }
 
 static DWORD FileDialogFlagsToOFNFlags(FILE_DIALOG_FLAGS FileDialogFlags)
@@ -563,12 +572,12 @@ std::string WindowsFileSystem::OpenFolderDialog(const char* Title)
 #endif
 }
 
-bool WindowsFileSystem::IsDirectory(const Char* strPath)
+bool WindowsFileSystem::IsDirectory(const FileSystemLocation& Location)
 {
-    const WindowsPathHelper WndPath{strPath};
+    const WindowsPathHelper WndPath{Location.GetPath()};
     if (!WndPath.PathFileExists_())
     {
-        LOG_WARNING_MESSAGE("Path '", strPath, "' does not exist. Use PathExists function to check if path exists.");
+        LOG_WARNING_MESSAGE("Path '", Location.GetDisplayName(), "' does not exist. Use PathExists function to check if path exists.");
         return false;
     }
 

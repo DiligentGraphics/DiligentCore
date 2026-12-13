@@ -5,6 +5,7 @@ add_library(Diligent-PlatformInterface INTERFACE)
 target_include_directories(Diligent-PlatformInterface INTERFACE interface)
 
 set(PLATFORM_INTERFACE_HEADERS
+    ../interface/FileSystemLocation.hpp
     ../interface/FileSystem.hpp
     ../interface/Intrinsics.hpp
     ../interface/PlatformDebug.hpp

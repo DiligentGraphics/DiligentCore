@@ -49,7 +49,7 @@ struct AppleFileSystem : public LinuxFileSystem
 public:
     static AppleFile* OpenFile(const FileOpenAttribs& OpenAttribs);
 
-    static bool FileExists(const Char* strFilePath);
+    static bool FileExists(const FileSystemLocation& Location);
 
     static std::string FindResource(const std::string& FilePath);
 

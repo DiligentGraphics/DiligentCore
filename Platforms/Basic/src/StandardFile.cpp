@@ -38,10 +38,10 @@ StandardFile::StandardFile(const FileOpenAttribs& OpenAttribs) :
 {
 #if PLATFORM_LINUX || PLATFORM_APPLE || PLATFORM_WEB
     String OpenModeStr = GetOpenModeStr();
-    m_pFile            = fopen(m_OpenAttribs.strFilePath, OpenModeStr.c_str());
+    m_pFile            = fopen(m_Path.c_str(), OpenModeStr.c_str());
     if (m_pFile == nullptr)
     {
-        LOG_ERROR_AND_THROW("Failed to open file ", m_OpenAttribs.strFilePath,
+        LOG_ERROR_AND_THROW("Failed to open file ", m_Path.c_str(),
                             "\nThe following error occurred: ", strerror(errno));
     }
 #endif

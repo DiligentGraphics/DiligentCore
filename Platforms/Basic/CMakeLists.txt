@@ -25,6 +25,9 @@ if(PLATFORM_LINUX OR PLATFORM_WIN32 OR PLATFORM_APPLE OR PLATFORM_WEB)
     list(APPEND INTERFACE interface/StandardFile.hpp)
 endif()
 
+list(APPEND SOURCE src/BasicFileSystemLocation.cpp)
+list(APPEND INTERFACE interface/BasicFileSystemLocation.hpp)
+
 add_library(Diligent-BasicPlatform STATIC ${SOURCE} ${INTERFACE} ${INCLUDE})
 set_common_target_properties(Diligent-BasicPlatform)
 

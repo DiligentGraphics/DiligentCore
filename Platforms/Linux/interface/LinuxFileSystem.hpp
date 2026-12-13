@@ -44,18 +44,18 @@ struct LinuxFileSystem : public BasicFileSystem
 public:
     static LinuxFile* OpenFile(const FileOpenAttribs& OpenAttribs);
 
-    static bool FileExists(const Char* strFilePath);
-    static bool PathExists(const Char* strPath);
+    static bool FileExists(const FileSystemLocation& Location);
+    static bool PathExists(const FileSystemLocation& Location);
+    static bool IsDirectory(const FileSystemLocation& Location);
 
-    static bool CreateDirectory(const Char* strPath);
-    static bool DeleteDirectory(const Char* strPath);
-    static bool IsDirectory(const Char* strPath);
+    static bool CreateDirectory(const FileSystemLocation& Location);
+    static bool DeleteDirectory(const FileSystemLocation& Location);
 
-    static void ClearDirectory(const Char* strPath, bool Recursive = false);
-    static void DeleteFile(const Char* strPath);
+    static void ClearDirectory(const FileSystemLocation& Location, bool Recursive = false);
+    static void DeleteFile(const FileSystemLocation& Location);
 
     static SearchFilesResult Search(const Char* SearchPattern);
-    static SearchFilesResult SearchRecursive(const Char* Dir, const Char* SearchPattern);
+    static SearchFilesResult SearchRecursive(const FileSystemLocation& Directory, const Char* SearchPattern);
 
     // Thread-safe popen/pclose
     static FILE* popen(const char* command, const char* type);

@@ -159,18 +159,16 @@ std::string AppleFileSystem::FileDialog(const FileDialogAttribs& DialogAttribs)
 AppleFile* AppleFileSystem::OpenFile(const FileOpenAttribs& OpenAttribs)
 {
     // Try to find the file in the bundle first
-    std::string path(OpenAttribs.strFilePath);
-    CorrectSlashes(path);
-    auto resource_path = FindResource(path);
+    const auto* Path          = OpenAttribs.Location.GetPath();
+    const auto  resource_path = Path[0] != '\0' ? FindResource(Path) : String{};
 
     AppleFile* pFile = nullptr;
     if (!resource_path.empty())
     {
         try
         {
-            FileOpenAttribs BundleResourceOpenAttribs = OpenAttribs;
-            BundleResourceOpenAttribs.strFilePath     = resource_path.c_str();
-            pFile                                     = new AppleFile{BundleResourceOpenAttribs};
+            const FileOpenAttribs BundleResourceOpenAttribs{FileSystemLocation::FromNativePath(resource_path), OpenAttribs.AccessMode};
+            pFile = new AppleFile{BundleResourceOpenAttribs};
         }
         catch (const std::runtime_error& err)
         {
@@ -190,18 +188,17 @@ AppleFile* AppleFileSystem::OpenFile(const FileOpenAttribs& OpenAttribs)
     return pFile;
 }
 
-bool AppleFileSystem::FileExists(const Char* strFilePath)
+
+bool AppleFileSystem::FileExists(const FileSystemLocation& Location)
 {
-    if (LinuxFileSystem::FileExists(strFilePath))
+    if (LinuxFileSystem::FileExists(Location))
         return true;
 
     // Try to find the file in bundle resources
-    std::string path{strFilePath};
-    CorrectSlashes(path);
-    const auto resource_path = FindResource(path);
-
-    return !resource_path.empty();
+    const auto* Path = Location.GetPath();
+    return Path[0] != '\0' && !FindResource(Path).empty();
 }
+
 
 #if PLATFORM_IOS || PLATFORM_TVOS || PLATFORM_VISIONOS
 std::string AppleFileSystem::GetLocalAppDataDirectory(const char* /*AppName*/, bool /*Create*/)
