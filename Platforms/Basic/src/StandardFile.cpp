@@ -37,8 +37,11 @@ StandardFile::StandardFile(const FileOpenAttribs& OpenAttribs) :
     m_pFile{nullptr}
 {
 #if PLATFORM_LINUX || PLATFORM_APPLE || PLATFORM_WEB
+    const auto* Path = OpenAttribs.Location.GetPath();
+    DEV_CHECK_ERR(Path != nullptr, "StandardFile requires a filesystem path. Use FileSystem::OpenFile to open browser resources.");
+
     String OpenModeStr = GetOpenModeStr();
-    m_pFile            = fopen(m_Path.c_str(), OpenModeStr.c_str());
+    m_pFile            = fopen(Path, OpenModeStr.c_str());
     if (m_pFile == nullptr)
     {
         LOG_ERROR_AND_THROW("Failed to open file ", m_Path.c_str(),

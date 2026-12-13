@@ -120,6 +120,8 @@ private:
 
 bool LinuxFileSystem::EnumerateFiles(const FileSystemLocation& Directory, bool IsRecursive, const std::function<bool(const FileSystemLocation&)>& VisitFile)
 {
+    const auto* Path = Directory.GetPath();
+    DEV_CHECK_ERR(Path != nullptr, "LinuxFileSystem::EnumerateFiles requires a filesystem path.");
     if (!Directory)
         return false;
 #if PLATFORM_APPLE

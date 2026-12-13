@@ -26,9 +26,19 @@
 
 #pragma once
 
-#include "../Basic/interface/BasicFileSystemLocation.hpp"
+#include "PlatformDefinitions.h"
+
+#if PLATFORM_WEB
+#    include "../Emscripten/interface/EmscriptenFileSystemLocation.hpp"
+#else
+#    include "../Basic/interface/BasicFileSystemLocation.hpp"
+#endif
 
 namespace Diligent
 {
+#if PLATFORM_WEB
+using FileSystemLocation = EmscriptenFileSystemLocation;
+#else
 using FileSystemLocation = BasicFileSystemLocation;
+#endif
 } // namespace Diligent

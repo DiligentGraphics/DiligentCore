@@ -25,14 +25,16 @@ if(PLATFORM_LINUX OR PLATFORM_WIN32 OR PLATFORM_APPLE OR PLATFORM_WEB)
     list(APPEND INTERFACE interface/StandardFile.hpp)
 endif()
 
-list(APPEND SOURCE src/BasicFileSystemLocation.cpp)
-list(APPEND INTERFACE interface/BasicFileSystemLocation.hpp)
+if(NOT PLATFORM_WEB)
+    list(APPEND SOURCE src/BasicFileSystemLocation.cpp)
+    list(APPEND INTERFACE interface/BasicFileSystemLocation.hpp)
+endif()
 
 if(PLATFORM_WIN32 OR PLATFORM_LINUX OR PLATFORM_APPLE OR PLATFORM_WEB)
     list(APPEND INCLUDE include/DirectoryTraversal.inl)
 endif()
 
-if(NOT (PLATFORM_WIN32 OR PLATFORM_MACOS))
+if(NOT (PLATFORM_WIN32 OR PLATFORM_MACOS OR PLATFORM_WEB))
     list(APPEND SOURCE src/BasicFileDialog.cpp)
 endif()
 
