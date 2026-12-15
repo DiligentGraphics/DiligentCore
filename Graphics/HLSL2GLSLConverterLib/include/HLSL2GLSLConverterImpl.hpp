@@ -611,11 +611,9 @@ private:
 //      bool2 b = x < y;   -> bool2 b = Less(x, y);
 //      all(p>=q)          -> all( GreaterEqual(p,q) )
 //
-// * When accessing elements of an HLSL matrix, the first index is always row:
-//     mat[row][column]
-//   In GLSL, the first index is always column:
-//     mat[column][row]
-//   MATRIX_ELEMENT(mat, row, col) macros is provided to facilitate matrix element retrieval
+// * HLSL indexes matrices by row first, while GLSL indexes them by column first.
+//   Use MATRIX_ELEMENT(mat, row, col) to access an element in either language.
+//   Use MATRIX_ROW(mat, row) and MATRIX_COLUMN(mat, col) to read whole vectors.
 
 // * The following functions do not have counterparts in GLSL and should be avoided:
 //   ** Texture2DArray.SampleCmpLevelZero()
