@@ -389,7 +389,11 @@ void CreateGraphicsPipeline(RenderDeviceVkImpl*                           pDevic
     uint32_t SampleMask[]          = {GraphicsPipeline.SampleMask, 0}; // Vulkan spec allows up to 64 samples
     MSStateCI.pSampleMask          = SampleMask;                       // an array of static coverage information that is ANDed with
                                                                        // the coverage information generated during rasterization (25.3)
-    MSStateCI.alphaToCoverageEnable = VK_FALSE;                        // whether a temporary coverage value is generated based on
+    MSStateCI.alphaToCoverageEnable =
+        (GraphicsPipeline.BlendDesc.AlphaToCoverageEnable &&
+         GraphicsPipeline.SmplDesc.Count > 1)
+            ? VK_TRUE
+            : VK_FALSE;                                                // whether a temporary coverage value is generated based on
                                                                        // the alpha component of the fragment's first color output
     MSStateCI.alphaToOneEnable   = VK_FALSE;                           // whether the alpha component of the fragment's first color output is replaced with one
     PipelineCI.pMultisampleState = &MSStateCI;
