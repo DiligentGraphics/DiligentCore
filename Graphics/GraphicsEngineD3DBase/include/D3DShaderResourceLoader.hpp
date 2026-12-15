@@ -188,6 +188,11 @@ void LoadD3DShaderResources(TShaderReflection*  pShaderReflection,
 
         std::string Name;
         const int   ArrayIndex = Parsing::GetArrayIndex(BindingDesc.Name, Name);
+        if (ArrayIndex == Parsing::InvalidArrayIndex && BindingDesc.Name[0] == '$')
+        {
+            // The implicit "$Globals" constant buffer is not a valid identifier, so keep its name as is
+            Name = BindingDesc.Name;
+        }
 
         if (BindingDesc.BindPoint == UINT32_MAX)
         {
