@@ -13,6 +13,7 @@ set(INTERFACE
 set(SOURCE
     src/LinuxDebug.cpp
     src/LinuxFileSystem.cpp
+    src/LinuxDirectoryIterator.cpp
     src/LinuxPlatformMisc.cpp
 )
 

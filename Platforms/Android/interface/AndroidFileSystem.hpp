@@ -89,7 +89,7 @@ public:
 
     static AndroidFile* OpenFile(const FileOpenAttribs& OpenAttribs);
 
-    static bool FileExists(const Char* strFilePath);
+    static bool FileExists(const FileSystemLocation& Location);
 
     static std::string GetLocalAppDataDirectory(const char* AppName = nullptr, bool Create = true);
 };

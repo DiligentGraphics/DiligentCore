@@ -38,16 +38,8 @@ namespace Diligent
 String BasicFileSystem::m_strWorkingDirectory;
 
 BasicFile::BasicFile(const FileOpenAttribs& OpenAttribs) :
-    m_Path //
-    {
-        [](const Char* strPath) //
-        {
-            String Path = strPath != nullptr ? strPath : "";
-            BasicFileSystem::CorrectSlashes(Path);
-            return Path;
-        }(OpenAttribs.strFilePath) //
-    },
-    m_OpenAttribs{m_Path.c_str(), OpenAttribs.AccessMode}
+    m_Path{OpenAttribs.Location.GetDisplayName()},
+    m_AccessMode{OpenAttribs.AccessMode}
 {
 }
 
@@ -58,7 +50,7 @@ BasicFile::~BasicFile()
 String BasicFile::GetOpenModeStr()
 {
     std::string OpenModeStr;
-    switch (m_OpenAttribs.AccessMode)
+    switch (m_AccessMode)
     {
         // clang-format off
         case EFileAccessMode::Read:            OpenModeStr += 'r'; break;
@@ -77,9 +69,15 @@ String BasicFile::GetOpenModeStr()
     return OpenModeStr;
 }
 
-BasicFile* BasicFileSystem::OpenFile(FileOpenAttribs& OpenAttribs)
+BasicFile* BasicFileSystem::OpenFile(const FileOpenAttribs& OpenAttribs)
 {
     return nullptr;
+}
+
+bool BasicFileSystem::EnumerateFiles(const FileSystemLocation&, bool, const std::function<bool(const FileSystemLocation&)>&)
+{
+    UNSUPPORTED("Not implemented");
+    return false;
 }
 
 void BasicFileSystem::ReleaseFile(BasicFile* pFile)
@@ -88,7 +86,7 @@ void BasicFileSystem::ReleaseFile(BasicFile* pFile)
         delete pFile;
 }
 
-bool BasicFileSystem::FileExists(const Char* strFilePath)
+bool BasicFileSystem::FileExists(const FileSystemLocation&)
 {
     return false;
 }
@@ -504,18 +502,6 @@ void BasicFileSystem::GetCommonPathPrefix(const char* Path1,
         Prefix1Len = i;
         Prefix2Len = j;
     }
-}
-
-std::string BasicFileSystem::FileDialog(const FileDialogAttribs& DialogAttribs)
-{
-    LOG_WARNING_MESSAGE("File dialog is not implemented on this platform");
-    return "";
-}
-
-std::string BasicFileSystem::OpenFolderDialog(const char* Title)
-{
-    LOG_WARNING_MESSAGE("Open folder dialog is not implemented on this platform");
-    return "";
 }
 
 } // namespace Diligent

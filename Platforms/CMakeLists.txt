@@ -5,6 +5,8 @@ add_library(Diligent-PlatformInterface INTERFACE)
 target_include_directories(Diligent-PlatformInterface INTERFACE interface)
 
 set(PLATFORM_INTERFACE_HEADERS
+    ../interface/FileSystemLocation.hpp
+    ../interface/FileDialog.hpp
     ../interface/FileSystem.hpp
     ../interface/Intrinsics.hpp
     ../interface/PlatformDebug.hpp
@@ -33,7 +35,6 @@ elseif(PLATFORM_APPLE)
 elseif(PLATFORM_WEB)
 	add_subdirectory(Emscripten)
 	add_library(Diligent-TargetPlatform ALIAS Diligent-EmscriptenPlatform)
-    target_link_options(Diligent-EmscriptenPlatform PUBLIC "SHELL: -s DISABLE_EXCEPTION_CATCHING=0'")
 else()
 	message(FATAL_ERROR "No PLATFORM_XXX variable defined. Make sure that 'DiligentCore' folder is processed first")
 endif()
