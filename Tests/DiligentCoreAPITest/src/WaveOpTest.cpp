@@ -83,7 +83,8 @@ void TestCompileWaveOpShaderHLSL(bool NonUniformControlFlow)
     ASSERT_GE(WaveOpProps.MaxSize, WaveOpProps.MinSize);
 
     ShaderMacroHelper Macros;
-    Macros.AddShaderMacro("SUBGROUP_SIZE", WaveOpProps.MinSize);
+    // glslang rejects unsigned literals in the HLSL numthreads attribute.
+    Macros.AddShaderMacro("SUBGROUP_SIZE", static_cast<int>(WaveOpProps.MinSize));
     Macros.AddShaderMacro("NON_UNIFORM_CONTROL_FLOW", NonUniformControlFlow);
 
     // clang-format off
