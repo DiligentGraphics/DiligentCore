@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2022 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *  Copyright 2015-2019 Egor Yusov
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -308,8 +308,13 @@ TEST_F(MultithreadedResourceCreationTest, CreateResources)
 
     GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
 
-    auto numCores = std::thread::hardware_concurrency();
-    m_Threads.resize(std::max(numCores, 4u));
+#if defined(DILIGENT_DEBUG) && (PLATFORM_WIN32 || PLATFORM_UNIVERSAL_WINDOWS)
+    // More workers cause severe contention on the MSVC debug heap during shader compilation.
+    m_Threads.resize(4);
+#else
+    m_Threads.resize(std::max(std::thread::hardware_concurrency(), 4u));
+#endif
+
     for (auto& t : m_Threads)
         t = std::thread(WorkerThreadFunc, this, &t - m_Threads.data());
 
