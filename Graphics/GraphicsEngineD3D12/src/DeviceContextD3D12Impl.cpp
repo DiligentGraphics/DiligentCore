@@ -1194,6 +1194,10 @@ void DeviceContextD3D12Impl::InvalidateState()
     m_State             = {};
     m_GraphicsResources = {};
     m_ComputeResources  = {};
+
+    // The application may have changed root views in the native command list
+    if (m_CurrCmdCtx)
+        m_CurrCmdCtx->InvalidateRootViews();
 }
 
 void DeviceContextD3D12Impl::SetIndexBuffer(IBuffer* pIndexBuffer, Uint64 ByteOffset, RESOURCE_STATE_TRANSITION_MODE StateTransitionMode)
@@ -2740,6 +2744,8 @@ ID3D12GraphicsCommandList* DeviceContextD3D12Impl::GetD3D12CommandList()
 {
     CommandContext& CmdCtx = GetCmdContext();
     CmdCtx.FlushResourceBarriers();
+    // The application may change root views in the native command list
+    CmdCtx.InvalidateRootViews();
     return CmdCtx.GetCommandList();
 }
 
