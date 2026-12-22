@@ -373,8 +373,9 @@ const TextureFormatAttribs& GetTextureFormatAttribs(TEXTURE_FORMAT Format)
             INIT_TEX_FORMAT_INFO(TEX_FORMAT_R1_UNORM,                1, 1, COMPONENT_TYPE_UNORM,    false, 1,1);
 
             INIT_TEX_FORMAT_INFO(TEX_FORMAT_RGB9E5_SHAREDEXP,        4, 1, COMPONENT_TYPE_COMPOUND, false, 1,1);
-            INIT_TEX_FORMAT_INFO(TEX_FORMAT_RG8_B8G8_UNORM,          1, 4, COMPONENT_TYPE_UNORM,    false, 1,1);
-            INIT_TEX_FORMAT_INFO(TEX_FORMAT_G8R8_G8B8_UNORM,         1, 4, COMPONENT_TYPE_UNORM,    false, 1,1);
+            // Packed 4:2:2 formats store two texels in every 4-byte element
+            INIT_TEX_FORMAT_INFO(TEX_FORMAT_RG8_B8G8_UNORM,          4, 3, COMPONENT_TYPE_COMPRESSED, false, 2,1);
+            INIT_TEX_FORMAT_INFO(TEX_FORMAT_G8R8_G8B8_UNORM,         4, 3, COMPONENT_TYPE_COMPRESSED, false, 2,1);
 
             // http://www.g-truc.net/post-0335.html
             // http://renderingpipeline.com/2012/07/texture-compression/
@@ -2113,7 +2114,7 @@ MipLevelProperties GetMipLevelProperties(Uint32 Width, Uint32 Height, Uint32 Dep
     MipProps.Depth         = std::max(Depth >> MipLevel, 1u);
     if (FmtAttribs.ComponentType == COMPONENT_TYPE_COMPRESSED)
     {
-        VERIFY_EXPR(FmtAttribs.BlockWidth > 1 && FmtAttribs.BlockHeight > 1);
+        VERIFY_EXPR(FmtAttribs.BlockWidth > 1 || FmtAttribs.BlockHeight > 1);
         VERIFY((FmtAttribs.BlockWidth & (FmtAttribs.BlockWidth - 1)) == 0, "Compressed block width is expected to be power of 2");
         VERIFY((FmtAttribs.BlockHeight & (FmtAttribs.BlockHeight - 1)) == 0, "Compressed block height is expected to be power of 2");
         // For block-compression formats, all parameters are still specified in texels rather than compressed texel blocks (18.4.1)
@@ -3167,6 +3168,10 @@ SparseTextureProperties GetStandardSparseTextureProperties(const TextureDesc& Te
             {
                 Props.TileSize[i & 1] *= 2;
             }
+
+            // Packed 4:2:2 formats use the 16-bit tile shape
+            if (FmtAttribs.BlockHeight == 1)
+                Props.TileSize[1] /= 2;
         }
     }
 
