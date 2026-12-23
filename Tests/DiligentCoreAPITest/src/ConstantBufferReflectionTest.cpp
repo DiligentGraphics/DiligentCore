@@ -405,6 +405,42 @@ TEST(ConstantBufferReflectionTest, HLSL_D3D_DXC)
     CheckConstantBufferReflectionD3D(TestShaders.second);
 }
 
+static const char g_TestShaderSourceGlobals[] = R"(
+
+float4 g_Tint;
+
+void main(out float4 pos : SV_POSITION)
+{
+    pos = g_Tint;
+}
+)";
+
+TEST(ConstantBufferReflectionTest, HLSL_D3D_DXC_Globals)
+{
+    auto* pEnv    = GPUTestingEnvironment::GetInstance();
+    auto* pDevice = pEnv->GetDevice();
+    if (pDevice->GetDeviceInfo().Type != RENDER_DEVICE_TYPE_D3D12)
+        GTEST_SKIP();
+
+    auto TestShaders = CreateTestShaders(g_TestShaderSourceGlobals, SHADER_COMPILER_DXC, SHADER_SOURCE_LANGUAGE_HLSL);
+    ASSERT_TRUE(TestShaders.first && TestShaders.second);
+
+    static constexpr ShaderCodeVariableDesc GlobalsVars[] =
+        {
+            {"g_Tint", "float4", SHADER_CODE_VARIABLE_CLASS_VECTOR, SHADER_CODE_BASIC_TYPE_FLOAT, 1, 4, 0},
+        };
+    static constexpr ShaderCodeBufferDesc Globals{16, _countof(GlobalsVars), GlobalsVars};
+
+    BufferDescMappingType BufferMapping;
+    BufferMapping.emplace_back("$Globals", Globals);
+
+    for (IShader* pShader : {TestShaders.first.RawPtr(), TestShaders.second.RawPtr()})
+    {
+        EXPECT_EQ(pShader->GetResourceCount(), 1u);
+        CheckShaderConstantBuffers(pShader, false, BufferMapping);
+    }
+}
+
 static const char g_TestShaderSourceGLSL[] = R"(
 
 uniform sampler2D g_Tex2D;
