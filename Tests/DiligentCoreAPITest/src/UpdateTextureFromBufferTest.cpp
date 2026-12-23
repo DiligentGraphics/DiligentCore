@@ -350,7 +350,7 @@ TEST(UpdateTextureFromBuffer, Texture2D_BC1)
 TEST(UpdateTextureFromBuffer, Texture2D_RG8_B8G8)
 {
     IRenderDevice* pDevice = GPUTestingEnvironment::GetInstance()->GetDevice();
-    if (!pDevice->GetTextureFormatInfo(TEX_FORMAT_RG8_B8G8_UNORM).Supported)
+    if ((pDevice->GetTextureFormatInfoExt(TEX_FORMAT_RG8_B8G8_UNORM).Dimensions & RESOURCE_DIMENSION_SUPPORT_TEX_2D) == 0)
     {
         GTEST_SKIP() << "RG8_B8G8_UNORM format is not supported.";
     }
