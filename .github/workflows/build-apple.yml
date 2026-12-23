@@ -57,9 +57,11 @@ jobs:
 
     - name: Set up build environment
       if:   success()
-      uses: DiligentGraphics/github-action/setup-build-env@v35
+      uses: DiligentGraphics/github-action/setup-build-env@v39
       with:
         platform: ${{ matrix.platform }}
+        # Vulkan SDK 1.4.370.0 no longer bundles MoltenVK.xcframework.
+        vulkan-sdk-version: '1.4.363.0'
 
     - name: Test Build Scripts
       if: success()
@@ -71,20 +73,20 @@ jobs:
 
     - name: Configure CMake
       if:   success()
-      uses: DiligentGraphics/github-action/configure-cmake@v35
+      uses: DiligentGraphics/github-action/configure-cmake@v39
       with:
         build-type: ${{ matrix.build_type }}
         cmake-args: ${{ matrix.cmake_args }}
 
     - name: Build
       if:   success()
-      uses: DiligentGraphics/github-action/build@v35
+      uses: DiligentGraphics/github-action/build@v39
       with:
         target: install
 
     - name: DiligentCoreTest
       if:   ${{ success() && matrix.platform == 'MacOS' }}
-      uses: DiligentGraphics/github-action/run-core-tests@v35
+      uses: DiligentGraphics/github-action/run-core-tests@v39
 
     - name: Upload artifact
       uses: actions/upload-artifact@v7
