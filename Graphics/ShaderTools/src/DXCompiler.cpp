@@ -1555,8 +1555,15 @@ void DXCompilerImpl::PatchResourceDeclaration(const TResourceBindingMap& Resourc
                 if (std::strncmp(&DXIL[pos], Name, NameLen) == 0)
                 {
                     size_t NameEnd = pos + NameLen;
-                    if ((NameParts & STRING_PART) != 0 && DXIL[NameEnd] == '"')
+                    if ((NameParts & STRING_PART) != 0)
+                    {
+                        // Quoted names may contain non-word symbols, so require a full match.
+                        if (DXIL[NameEnd] != '"')
+                        {
+                            continue;
+                        }
                         ++NameEnd;
+                    }
                     const char c = DXIL[NameEnd];
 
                     if (IsWordSymbol(c))

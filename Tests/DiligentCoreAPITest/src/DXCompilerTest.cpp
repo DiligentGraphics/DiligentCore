@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2024 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *  Copyright 2015-2019 Egor Yusov
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -505,18 +505,24 @@ float4 main() : SV_TARGET
     }
 }
 
+// Verify complete quoted buffer names when remapping original and already patched DXIL.
 TEST(DXCompilerTest, RemapBindingsPS_Globals)
 {
     const std::string ShaderSource = R"hlsl(
 // Global-scope uniforms are placed in the implicit $Globals constant buffer
 float4 g_Tint;
 
+cbuffer $Globals$Other
+{
+    float4 g_OtherTint;
+}
+
 Texture2D    g_Tex;
 SamplerState g_TexSampler;
 
 float4 main(float2 uv : TEXCOORD0) : SV_TARGET
 {
-    return g_Tex.Sample(g_TexSampler, uv) * g_Tint;
+    return g_Tex.Sample(g_TexSampler, uv) * g_Tint + g_OtherTint;
 }
 )hlsl";
 
@@ -549,34 +555,46 @@ float4 main(float2 uv : TEXCOORD0) : SV_TARGET
         pDXC->Compile(CA);
         ASSERT_TRUE(pDXIL) << (pOutput ? std::string{reinterpret_cast<const char*>(pOutput->GetBufferPointer()), pOutput->GetBufferSize()} : "");
 
-        IDXCompiler::TResourceBindingMap BindigMap;
-        // clang-format off
-        BindigMap["$Globals"]     = { 12, 3, 1, SHADER_RESOURCE_TYPE_CONSTANT_BUFFER};
-        BindigMap["g_Tex"]        = {101, 1, 1, SHADER_RESOURCE_TYPE_TEXTURE_SRV    };
-        BindigMap["g_TexSampler"] = {  2, 2, 1, SHADER_RESOURCE_TYPE_SAMPLER        };
-        // clang-format on
+        for (Uint32 RemapPass = 0; RemapPass < 2; ++RemapPass)
+        {
+            SCOPED_TRACE(RemapPass);
+            IDXCompiler::TResourceBindingMap BindingMap;
+            // clang-format off
+            BindingMap["$Globals"]       = { 12 + RemapPass, 3, 1, SHADER_RESOURCE_TYPE_CONSTANT_BUFFER};
+            BindingMap["$Globals$Other"] = { 15 + RemapPass, 4, 1, SHADER_RESOURCE_TYPE_CONSTANT_BUFFER};
+            BindingMap["g_Tex"]          = {101 + RemapPass, 1, 1, SHADER_RESOURCE_TYPE_TEXTURE_SRV    };
+            BindingMap["g_TexSampler"]   = {  2 + RemapPass, 2, 1, SHADER_RESOURCE_TYPE_SAMPLER        };
+            // clang-format on
 
-        CComPtr<IDxcBlob> pRemappedDXIL;
-        pDXC->RemapResourceBindings(BindigMap, pDXIL, &pRemappedDXIL);
-        ASSERT_TRUE(pRemappedDXIL);
+            CComPtr<IDxcBlob> pRemappedDXIL;
+            pDXC->RemapResourceBindings(BindingMap, pDXIL, &pRemappedDXIL);
+            ASSERT_TRUE(pRemappedDXIL);
 
-        CComPtr<ID3D12ShaderReflection> pReflection;
-        pDXC->GetD3D12ShaderReflection(pRemappedDXIL, &pReflection);
-        ASSERT_TRUE(pReflection);
+            CComPtr<ID3D12ShaderReflection> pReflection;
+            pDXC->GetD3D12ShaderReflection(pRemappedDXIL, &pReflection);
+            ASSERT_TRUE(pReflection);
 
-        D3D12_SHADER_INPUT_BIND_DESC BindDesc = {};
-        EXPECT_HRESULT_SUCCEEDED(pReflection->GetResourceBindingDescByName("$Globals", &BindDesc));
-        EXPECT_EQ(BindDesc.Type, D3D_SIT_CBUFFER);
-        EXPECT_EQ(BindDesc.BindPoint, 12U);
-        EXPECT_EQ(BindDesc.Space, 3U);
+            D3D12_SHADER_INPUT_BIND_DESC BindDesc = {};
+            EXPECT_HRESULT_SUCCEEDED(pReflection->GetResourceBindingDescByName("$Globals", &BindDesc));
+            EXPECT_EQ(BindDesc.Type, D3D_SIT_CBUFFER);
+            EXPECT_EQ(BindDesc.BindPoint, 12U + RemapPass);
+            EXPECT_EQ(BindDesc.Space, 3U);
 
-        EXPECT_HRESULT_SUCCEEDED(pReflection->GetResourceBindingDescByName("g_Tex", &BindDesc));
-        EXPECT_EQ(BindDesc.BindPoint, 101U);
-        EXPECT_EQ(BindDesc.Space, 1U);
+            EXPECT_HRESULT_SUCCEEDED(pReflection->GetResourceBindingDescByName("$Globals$Other", &BindDesc));
+            EXPECT_EQ(BindDesc.Type, D3D_SIT_CBUFFER);
+            EXPECT_EQ(BindDesc.BindPoint, 15U + RemapPass);
+            EXPECT_EQ(BindDesc.Space, 4U);
 
-        EXPECT_HRESULT_SUCCEEDED(pReflection->GetResourceBindingDescByName("g_TexSampler", &BindDesc));
-        EXPECT_EQ(BindDesc.BindPoint, 2U);
-        EXPECT_EQ(BindDesc.Space, 2U);
+            EXPECT_HRESULT_SUCCEEDED(pReflection->GetResourceBindingDescByName("g_Tex", &BindDesc));
+            EXPECT_EQ(BindDesc.BindPoint, 101U + RemapPass);
+            EXPECT_EQ(BindDesc.Space, 1U);
+
+            EXPECT_HRESULT_SUCCEEDED(pReflection->GetResourceBindingDescByName("g_TexSampler", &BindDesc));
+            EXPECT_EQ(BindDesc.BindPoint, 2U + RemapPass);
+            EXPECT_EQ(BindDesc.Space, 2U);
+
+            pDXIL = pRemappedDXIL;
+        }
     }
 }
 
