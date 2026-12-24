@@ -2,6 +2,9 @@ name: Android build
 
 on: [push, pull_request]
 
+env:
+  ANDROID_NDK_VERSION: 30.0.16248370
+
 jobs:
   build:
     runs-on: ubuntu-26.04
@@ -25,7 +28,7 @@ jobs:
 
     - name: Set up build environment
       if: success()
-      uses: DiligentGraphics/github-action/setup-build-env@v39
+      uses: DiligentGraphics/github-action/setup-build-env@v43
       with:
         platform: Android
 

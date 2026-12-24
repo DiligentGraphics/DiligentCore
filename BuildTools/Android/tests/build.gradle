@@ -32,7 +32,7 @@ android {
         }
     }
 
-    ndkVersion "30.0.16248370"
+    ndkVersion (System.getenv('ANDROID_NDK_VERSION') ?: '30.0.16248370')
 
     externalNativeBuild {
         cmake {
