@@ -249,7 +249,36 @@ public:
     }
 #endif
 
+    // Forgets the root constant buffer views that are bound in the command list,
+    // so that they are set again by the next commit.
+    void InvalidateRootViews()
+    {
+        m_GraphicsRootCBVs.KnownMask = 0;
+        m_ComputeRootCBVs.KnownMask  = 0;
+    }
+
 protected:
+    // Root constant buffer views that are currently bound in the command list
+    struct RootCBVCache
+    {
+        // Indicates which root indices have a known address
+        Uint64                    KnownMask                      = 0;
+        D3D12_GPU_VIRTUAL_ADDRESS Addresses[D3D12_MAX_ROOT_COST] = {};
+
+        // Returns false if the address is already bound at this root index
+        bool Update(UINT RootIndex, D3D12_GPU_VIRTUAL_ADDRESS Address)
+        {
+            VERIFY_EXPR(RootIndex < _countof(Addresses));
+            const Uint64 Bit = Uint64{1} << RootIndex;
+            if ((KnownMask & Bit) != 0 && Addresses[RootIndex] == Address)
+                return false;
+
+            KnownMask |= Bit;
+            Addresses[RootIndex] = Address;
+            return true;
+        }
+    };
+
     void InsertAliasBarrier(D3D12ResourceBase& Before, D3D12ResourceBase& After, bool FlushImmediate = false);
 
     CComPtr<ID3D12GraphicsCommandList> m_pCommandList;
@@ -258,6 +287,9 @@ protected:
     void*                m_pCurPipelineState         = nullptr;
     ID3D12RootSignature* m_pCurGraphicsRootSignature = nullptr;
     ID3D12RootSignature* m_pCurComputeRootSignature  = nullptr;
+
+    RootCBVCache m_GraphicsRootCBVs;
+    RootCBVCache m_ComputeRootCBVs;
 
     std::vector<D3D12_RESOURCE_BARRIER, STDAllocatorRawMem<D3D12_RESOURCE_BARRIER>> m_PendingResourceBarriers;
 
@@ -281,6 +313,16 @@ public:
         if (pRootSig != m_pCurComputeRootSignature)
         {
             m_pCommandList->SetComputeRootSignature(m_pCurComputeRootSignature = pRootSig);
+            // Changing the root signature makes all root arguments undefined
+            m_ComputeRootCBVs.KnownMask = 0;
+        }
+    }
+
+    void SetComputeRootConstantBufferView(UINT RootIndex, D3D12_GPU_VIRTUAL_ADDRESS Address)
+    {
+        if (m_ComputeRootCBVs.Update(RootIndex, Address))
+        {
+            m_pCommandList->SetComputeRootConstantBufferView(RootIndex, Address);
         }
     }
 
@@ -311,6 +353,16 @@ public:
         if (pRootSig != m_pCurGraphicsRootSignature)
         {
             m_pCommandList->SetGraphicsRootSignature(m_pCurGraphicsRootSignature = pRootSig);
+            // Changing the root signature makes all root arguments undefined
+            m_GraphicsRootCBVs.KnownMask = 0;
+        }
+    }
+
+    void SetGraphicsRootConstantBufferView(UINT RootIndex, D3D12_GPU_VIRTUAL_ADDRESS Address)
+    {
+        if (m_GraphicsRootCBVs.Update(RootIndex, Address))
+        {
+            m_pCommandList->SetGraphicsRootConstantBufferView(RootIndex, Address);
         }
     }
 

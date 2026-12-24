@@ -84,6 +84,7 @@ void CommandContext::Reset(CommandListManager& CmdListManager)
     m_pCurPipelineState         = nullptr;
     m_pCurGraphicsRootSignature = nullptr;
     m_pCurComputeRootSignature  = nullptr;
+    InvalidateRootViews();
     m_PendingResourceBarriers.clear();
     m_BoundDescriptorHeaps = ShaderDescriptorHeaps{};
 
