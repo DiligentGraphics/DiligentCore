@@ -347,6 +347,23 @@ TEST(UpdateTextureFromBuffer, Texture2D_BC1)
                               1));
 }
 
+TEST(UpdateTextureFromBuffer, Texture2D_RG8_B8G8)
+{
+    IRenderDevice* pDevice = GPUTestingEnvironment::GetInstance()->GetDevice();
+    if ((pDevice->GetTextureFormatInfoExt(TEX_FORMAT_RG8_B8G8_UNORM).Dimensions & RESOURCE_DIMENSION_SUPPORT_TEX_2D) == 0)
+    {
+        GTEST_SKIP() << "RG8_B8G8_UNORM format is not supported.";
+    }
+
+    RunCopyBufferToTextureTest(
+        CreateTestTextureDesc("UpdateTextureFromBuffer.Texture2D",
+                              RESOURCE_DIM_TEX_2D,
+                              TEX_FORMAT_RG8_B8G8_UNORM,
+                              128,
+                              128,
+                              1));
+}
+
 TEST(UpdateTextureFromBuffer, Texture2DArray_RGBA8)
 {
     RunCopyBufferToTextureTest(

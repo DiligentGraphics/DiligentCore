@@ -222,8 +222,9 @@ protected:
         const auto& FmtInfo = pDevice->GetTextureFormatInfoExt(TextureFormat);
         if (FmtInfo.ComponentType == COMPONENT_TYPE_COMPRESSED)
         {
-            TexDesc.Width  = (TexDesc.Width + 3) & (-4);
-            TexDesc.Height = (TexDesc.Height + 3) & (-4);
+            TexDesc.Width = (TexDesc.Width + 3) & (-4);
+            if (!TexDesc.Is1D())
+                TexDesc.Height = (TexDesc.Height + 3) & (-4);
         }
 
         TexDesc.MipLevels = SampleCount == 1 ? 0 : 1;
@@ -829,8 +830,8 @@ const TextureTestAttribs TestList[] =
   //{TEX_FORMAT_R1_UNORM,                1, BindSRU, true},
 
     {TEX_FORMAT_RGB9E5_SHAREDEXP,        4, BindS,   false},
-  //{TEX_FORMAT_RG8_B8G8_UNORM,          4, BindSRU, false},
-  //{TEX_FORMAT_G8R8_G8B8_UNORM,         4, BindSRU, false},
+    {TEX_FORMAT_RG8_B8G8_UNORM,          4, BindS,   false},
+    {TEX_FORMAT_G8R8_G8B8_UNORM,         4, BindS,   false},
 
   //{TEX_FORMAT_BC1_TYPELESS,            16, BindS, false},
     {TEX_FORMAT_BC1_UNORM,               16, BindS, false},
