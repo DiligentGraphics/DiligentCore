@@ -1159,6 +1159,10 @@ float DepthToNormalizedDeviceZ(float fDepth)
 
 #define MATRIX_ELEMENT(mat, row, col) mat[col][row]
 
+// Read-only access to rows and columns. GLSL indexes matrices by column.
+#define MATRIX_ROW(mat, row)    (transpose(mat)[row])
+#define MATRIX_COLUMN(mat, col) ((mat)[col])
+
 float4x4 MatrixFromRows(float4 row0, float4 row1, float4 row2, float4 row3)
 {
     return transpose(float4x4(row0, row1, row2, row3));

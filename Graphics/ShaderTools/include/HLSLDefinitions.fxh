@@ -63,6 +63,10 @@ float BoolToFloat( bool b )
 
 #define MATRIX_ELEMENT(mat, row, col) mat[row][col]
 
+// Read-only access to rows and columns. HLSL indexes matrices by row.
+#define MATRIX_ROW(mat, row)    ((mat)[row])
+#define MATRIX_COLUMN(mat, col) (transpose(mat)[col])
+
 float4x4 MatrixFromRows(float4 row0, float4 row1, float4 row2, float4 row3)
 {
     return float4x4(row0, row1, row2, row3);
