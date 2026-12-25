@@ -34,35 +34,8 @@ try {
 
     let device;
     if (config.mode === "wgpu") {
-        if (!navigator.gpu)
-            throw new Error("WebGPU is not available.");
-
-        // A fresh headless Chrome process can transiently fail to create its WebGPU
-        // command buffer. Retry adapter discovery before loading Wasm, while still
-        // failing if software WebGPU remains unavailable. Successful startup has no delay.
-        const maxAdapterAttempts = 20;
-        let adapter;
-        for (let attempt = 1; attempt <= maxAdapterAttempts; ++attempt) {
-            adapter = await navigator.gpu.requestAdapter({forceFallbackAdapter: true});
-            if (adapter || attempt === maxAdapterAttempts)
-                break;
-            log(`Software WebGPU adapter unavailable (attempt ${attempt}/${maxAdapterAttempts}); retrying...`);
-            await new Promise(resolve => setTimeout(resolve, 250));
-        }
-        if (!adapter)
-            throw new Error(`No software WebGPU adapter is available after ${maxAdapterAttempts} attempts.`);
-        log("WebGPU adapter:", adapter.info.vendor, adapter.info.architecture, adapter.info.description);
-
-        // Match the interactive test page and native tests: request the adapter's
-        // available capabilities instead of using WebGPU's conservative defaults.
-        const requiredLimits = {};
-        for (const name in adapter.limits) {
-            if (typeof adapter.limits[name] === "number")
-                requiredLimits[name] = adapter.limits[name];
-        }
-        device = await adapter.requestDevice({
-            requiredFeatures: Array.from(adapter.features), requiredLimits,
-        });
+        const {requestSoftwareDevice} = await import("/webgpu.mjs");
+        device = await requestSoftwareDevice(log);
         device.addEventListener("uncapturederror", event => fail(event.error));
         device.lost.then(info => { if (info.reason !== "destroyed") fail(info.message); });
     }

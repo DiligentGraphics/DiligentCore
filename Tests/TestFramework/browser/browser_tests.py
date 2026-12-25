@@ -117,15 +117,19 @@ def run(args, request_handler=None):
                     self.end_headers()
                     self.wfile.write(page)
                     return
-                if not path.startswith("/module/"):
+                if path == "/webgpu.mjs":
+                    directory, name = HERE, "webgpu.mjs"
+                elif path.startswith("/module/"):
+                    directory, name = module.parent, path[len("/module/"):]
+                else:
                     self.send_error(404)
                     return
-                file = (module.parent / path[len("/module/"):]).resolve()
-                if not file.is_relative_to(module.parent) or not file.is_file():
+                file = (directory / name).resolve()
+                if not file.is_relative_to(directory) or not file.is_file():
                     self.send_error(404)
                     return
                 self.send_response(200)
-                content_type = {".js": "text/javascript", ".wasm": "application/wasm"}
+                content_type = {".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm"}
                 self.send_header("Content-Type", content_type.get(file.suffix, "application/octet-stream"))
                 self.send_header("Content-Length", str(file.stat().st_size))
                 self.end_headers()
