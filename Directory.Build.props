@@ -2,6 +2,7 @@
 	<PropertyGroup>
 		<RelativeProjectPath>$([MSBuild]::MakeRelative('$(MSBuildThisFileDirectory)', '$(MSBuildProjectDirectory)'))</RelativeProjectPath>
 		<BaseProjectPath>$(MSBuildThisFileDirectory)/build/.NET/$(RelativeProjectPath)</BaseProjectPath>
+		<BaseProjectPath Condition="'$(DiligentLinuxVulkan)' == 'true'">$(BaseProjectPath)/linux-x64</BaseProjectPath>
 		<OutputPath>$(BaseProjectPath)/bin/$(Platform)/$(Configuration)</OutputPath>
 		<BaseIntermediateOutputPath>$(BaseProjectPath)/obj</BaseIntermediateOutputPath>
 	</PropertyGroup>
