@@ -337,6 +337,13 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
     constexpr bool IsDebug = false;
 #endif
     UpdateHashWithDeviceAttribs(Hasher, m_pDevice);
+
+    // Vulkan uses the API version to select the SPIR-V target. Hashing it prevents older devices
+    // from reusing unsupported bytecode and avoids duplicating the glslang and DXC target selection
+    // rules here. Pipeline keys already include the compiled bytecode.
+    if (m_DeviceType == RENDER_DEVICE_TYPE_VULKAN)
+        Hasher.Update(m_pDevice->GetDeviceInfo().APIVersion);
+
     if (m_CI.FileHashMode == RENDER_STATE_CACHE_FILE_HASH_MODE_BY_CONTENT)
     {
         UpdateHashWithShaderCreateInfo(Hasher, ShaderCI);
