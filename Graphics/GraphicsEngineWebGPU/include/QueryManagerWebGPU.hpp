@@ -1,5 +1,5 @@
 /*
- *  Copyright 2023-2024 Diligent Graphics LLC
+ *  Copyright 2023-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -31,6 +31,7 @@
 
 #include <vector>
 #include <array>
+#include <atomic>
 
 #include "EngineWebGPUImplTraits.hpp"
 #include "RenderDeviceWebGPUImpl.hpp"
@@ -61,6 +62,14 @@ public:
     void DiscardQuery(QUERY_TYPE Type, Uint32 Index);
 
     WGPUQuerySet GetQuerySet(QUERY_TYPE Type) const;
+
+    void OnCreateTimeQuery() { ++m_NumTimeQueries; }
+    void OnDestroyTimeQuery() { --m_NumTimeQueries; }
+
+    const WGPUPassTimestampWrites* BeginPass();
+    Uint32                         AcquirePassStart(bool InsidePass);
+    Uint32                         AcquirePassEnd();
+    bool                           IsTimestampWritten(Uint32 Index) const { return Index != InvalidIndex && m_Timestamps[Index].Written; }
 
     Uint64 GetNextReadbackId(QUERY_TYPE Type) const { return m_QuerySets[Type]->GetNextReadbackId(); }
 
@@ -113,7 +122,22 @@ private:
         Uint32     m_MaxAllocatedQueries = 0;
     };
 
+    void ReleasePassTimestamps();
+
     std::array<RefCntAutoPtr<QuerySetObject>, QUERY_TYPE_NUM_TYPES> m_QuerySets;
+
+    // The pass and any number of queries can share a boundary. Recycle its
+    // index only after the last user has released it.
+    struct Timestamp
+    {
+        Uint32 RefCount = 0;
+        bool   Written  = false;
+    };
+
+    std::atomic<Uint32>     m_NumTimeQueries{0};
+    std::vector<Timestamp>  m_Timestamps;
+    WGPUPassTimestampWrites m_PassTimestamps{};
+    Uint32                  m_NextPassStart = InvalidIndex;
 };
 
 } // namespace Diligent

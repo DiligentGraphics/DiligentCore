@@ -305,6 +305,8 @@ public:
 
     QueryManagerWebGPU& GetQueryManager();
 
+    bool IsPassActive() const { return m_wgpuRenderPassEncoder || m_wgpuComputePassEncoder; }
+
     Uint64 GetNextFenceValue();
 
     Uint64 GetCompletedFenceValue();
@@ -546,12 +548,6 @@ private:
         Uint32 Flags = 0;
     } m_PendingClears;
 
-    struct PendingQuery
-    {
-        QueryWebGPUImpl* const pQuery;
-        const bool             IsBegin;
-    };
-
     struct MappedTextureKey
     {
         const UniqueIdentifier TextureId;
@@ -590,7 +586,6 @@ private:
     };
 
     using PendingFenceList        = std::vector<std::pair<Uint64, RefCntAutoPtr<FenceWebGPUImpl>>>;
-    using PendingQueryList        = std::vector<PendingQuery>;
     using AttachmentClearList     = std::vector<OptimizedClearValue>;
     using UploadMemoryPageList    = std::vector<UploadMemoryManagerWebGPU::Page>;
     using DynamicMemoryPageList   = std::vector<DynamicMemoryManagerWebGPU::Page>;
@@ -607,7 +602,6 @@ private:
 
     PendingFenceList        m_SignaledFences;
     AttachmentClearList     m_AttachmentClearValues;
-    PendingQueryList        m_PendingTimeQueries;
     UploadMemoryPageList    m_UploadMemPages;
     DynamicMemoryPageList   m_DynamicMemPages;
     MappedTexturesCache     m_MappedTextures;

@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *  Copyright 2015-2019 Egor Yusov
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -72,7 +72,8 @@ public:
 
     /// \param [in]  pCtx     - Context to record end query command.
     /// \param [out] Duration - Variable where duration will be written to.
-    /// \return                 true if the data from the oldest query is available, and false otherwise.
+    /// \return                 true if the oldest query returned a valid duration.
+    ///                         Pending or invalid results leave Duration unchanged and return false.
     ///
     /// \note   There must be exactly one matching End() for every Begin() call, otherwise
     ///         the behavior is undefined.

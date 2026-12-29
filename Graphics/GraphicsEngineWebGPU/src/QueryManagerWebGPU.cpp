@@ -1,5 +1,5 @@
 /*
- *  Copyright 2023-2025 Diligent Graphics LLC
+ *  Copyright 2023-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -26,6 +26,8 @@
 
 #include "pch.h"
 
+#include <utility>
+
 #include "QueryManagerWebGPU.hpp"
 #include "WebGPUTypeConversions.hpp"
 
@@ -45,27 +47,28 @@ QueryManagerWebGPU::QueryManagerWebGPU(RenderDeviceWebGPUImpl* pRenderDeviceWebG
     static_assert(QUERY_TYPE_NUM_TYPES           == 6, "Unexpected value of QUERY_TYPE_NUM_TYPES. EngineWebGPUCreateInfo::QueryPoolSizes must be updated");
     // clang-format on
 
-    for (Uint32 QueryTypeIdx = QUERY_TYPE_UNDEFINED + 1; QueryTypeIdx < QUERY_TYPE_NUM_TYPES; ++QueryTypeIdx)
+    if (DevInfo.Features.OcclusionQueries)
     {
-        const QUERY_TYPE QueryType = static_cast<QUERY_TYPE>(QueryTypeIdx);
+        m_QuerySets[QUERY_TYPE_OCCLUSION] = MakeNewRCObj<QuerySetObject>()(pRenderDeviceWebGPU, QueryHeapSizes[QUERY_TYPE_OCCLUSION], QUERY_TYPE_OCCLUSION);
+    }
 
-        // clang-format off
-        if ((QueryType == QUERY_TYPE_OCCLUSION           && !DevInfo.Features.OcclusionQueries)           ||
-            (QueryType == QUERY_TYPE_BINARY_OCCLUSION    && !DevInfo.Features.BinaryOcclusionQueries)     ||
-            (QueryType == QUERY_TYPE_TIMESTAMP           && !DevInfo.Features.TimestampQueries)           ||
-            (QueryType == QUERY_TYPE_PIPELINE_STATISTICS && !DevInfo.Features.PipelineStatisticsQueries)  ||
-            (QueryType == QUERY_TYPE_DURATION            && !DevInfo.Features.DurationQueries))
-            continue;
-        // clang-format on
+    // WebGPU accepts a single timestamp set per pass. Share it between both
+    // query types and reserve two extra slots for the current pass.
+    if (DevInfo.Features.TimestampQueries || DevInfo.Features.DurationQueries)
+    {
+        constexpr Uint32 MaxQueryCount  = 4096; // WebGPU limit per query set.
+        const Uint64     TimestampCount = DevInfo.Features.TimestampQueries ? QueryHeapSizes[QUERY_TYPE_TIMESTAMP] : 0;
+        const Uint64     DurationCount  = DevInfo.Features.DurationQueries ? QueryHeapSizes[QUERY_TYPE_DURATION] : 0;
+        const Uint32     Count          = static_cast<Uint32>(std::min<Uint64>(TimestampCount + 2 * DurationCount + 2, MaxQueryCount));
 
-        auto& pQuerySetObject = m_QuerySets[QueryType];
-        pQuerySetObject       = RefCntAutoPtr<QueryManagerWebGPU::QuerySetObject>{MakeNewRCObj<QueryManagerWebGPU::QuerySetObject>()(pRenderDeviceWebGPU, QueryHeapSizes[QueryType], QueryType)};
-        VERIFY_EXPR(pQuerySetObject->GetType() == QueryType);
+        m_QuerySets[QUERY_TYPE_TIMESTAMP] = MakeNewRCObj<QuerySetObject>()(pRenderDeviceWebGPU, Count, QUERY_TYPE_TIMESTAMP);
+        m_Timestamps.resize(Count);
     }
 }
 
 QueryManagerWebGPU::~QueryManagerWebGPU()
 {
+    ReleasePassTimestamps();
     std::stringstream QueryUsageSS;
     QueryUsageSS << "WebGPU query manager peak usage:";
     for (Uint32 QueryType = QUERY_TYPE_UNDEFINED + 1; QueryType < QUERY_TYPE_NUM_TYPES; ++QueryType)
@@ -84,12 +87,109 @@ QueryManagerWebGPU::~QueryManagerWebGPU()
 
 Uint32 QueryManagerWebGPU::AllocateQuery(QUERY_TYPE Type)
 {
-    return m_QuerySets[Type]->Allocate();
+    const Uint32 Index = m_QuerySets[Type]->Allocate();
+    if (Index == InvalidIndex)
+    {
+        LOG_ERROR_MESSAGE("Failed to allocate WebGPU query for type ", GetQueryTypeString(Type),
+                          ". Increase the query pool size in EngineWebGPUCreateInfo.");
+    }
+    else if (Type == QUERY_TYPE_TIMESTAMP)
+    {
+        m_Timestamps[Index] = {1, false};
+    }
+    return Index;
 }
 
 void QueryManagerWebGPU::DiscardQuery(QUERY_TYPE Type, Uint32 Index)
 {
-    return m_QuerySets[Type]->Discard(Index);
+    if (Index == InvalidIndex)
+        return;
+    if (Type == QUERY_TYPE_TIMESTAMP)
+    {
+        VERIFY_EXPR(m_Timestamps[Index].RefCount > 0);
+        if (--m_Timestamps[Index].RefCount != 0)
+            return;
+    }
+    m_QuerySets[Type]->Discard(Index);
+}
+
+void QueryManagerWebGPU::ReleasePassTimestamps()
+{
+    if (m_PassTimestamps.querySet)
+    {
+        DiscardQuery(QUERY_TYPE_TIMESTAMP, m_PassTimestamps.beginningOfPassWriteIndex);
+        DiscardQuery(QUERY_TYPE_TIMESTAMP, m_PassTimestamps.endOfPassWriteIndex);
+        m_PassTimestamps = {};
+    }
+    DiscardQuery(QUERY_TYPE_TIMESTAMP, m_NextPassStart);
+    m_NextPassStart = InvalidIndex;
+}
+
+const WGPUPassTimestampWrites* QueryManagerWebGPU::BeginPass()
+{
+    // Queries can be issued after the pass starts, when it is too late to
+    // change the descriptor. Sample while any time query objects exist.
+    if (m_NumTimeQueries.load(std::memory_order_relaxed) == 0)
+    {
+        ReleasePassTimestamps();
+        return nullptr;
+    }
+
+    Uint32 Start = std::exchange(m_NextPassStart, InvalidIndex);
+    ReleasePassTimestamps();
+    if (Start == InvalidIndex)
+    {
+        Start = AllocateQuery(QUERY_TYPE_TIMESTAMP);
+    }
+    if (Start == InvalidIndex)
+        return nullptr;
+
+    const Uint32 End = AllocateQuery(QUERY_TYPE_TIMESTAMP);
+    if (End == InvalidIndex)
+    {
+        DiscardQuery(QUERY_TYPE_TIMESTAMP, Start);
+        return nullptr;
+    }
+
+    m_Timestamps[Start].Written = true;
+    m_Timestamps[End].Written   = true;
+
+    m_PassTimestamps.querySet                  = GetQuerySet(QUERY_TYPE_TIMESTAMP);
+    m_PassTimestamps.beginningOfPassWriteIndex = Start;
+    m_PassTimestamps.endOfPassWriteIndex       = End;
+    return &m_PassTimestamps;
+}
+
+Uint32 QueryManagerWebGPU::AcquirePassStart(bool InsidePass)
+{
+    if (InsidePass && m_PassTimestamps.querySet)
+    {
+        const Uint32 Index = m_PassTimestamps.beginningOfPassWriteIndex;
+        ++m_Timestamps[Index].RefCount;
+        return Index;
+    }
+
+    // Queries issued before the next pass share its start timestamp.
+    if (m_NextPassStart == InvalidIndex)
+    {
+        m_NextPassStart = AllocateQuery(QUERY_TYPE_TIMESTAMP);
+    }
+    if (m_NextPassStart == InvalidIndex)
+        return InvalidIndex;
+
+    ++m_Timestamps[m_NextPassStart].RefCount;
+    return m_NextPassStart;
+}
+
+Uint32 QueryManagerWebGPU::AcquirePassEnd()
+{
+    // Before the first pass a standalone timestamp refers to its start.
+    if (!m_PassTimestamps.querySet)
+        return AcquirePassStart(false);
+
+    const Uint32 Index = m_PassTimestamps.endOfPassWriteIndex;
+    ++m_Timestamps[Index].RefCount;
+    return Index;
 }
 
 WGPUQuerySet QueryManagerWebGPU::GetQuerySet(QUERY_TYPE Type) const
@@ -104,6 +204,7 @@ Uint64 QueryManagerWebGPU::GetQueryResult(QUERY_TYPE Type, Uint32 Index) const
 
 void QueryManagerWebGPU::ResolveQuerySet(RenderDeviceWebGPUImpl* pDevice, DeviceContextWebGPUImpl* pDeviceContext)
 {
+    ReleasePassTimestamps();
     for (Uint32 QueryType = QUERY_TYPE_UNDEFINED + 1; QueryType < QUERY_TYPE_NUM_TYPES; ++QueryType)
     {
         auto& pQuerySetObject = m_QuerySets[QueryType];
@@ -125,9 +226,6 @@ QueryManagerWebGPU::QuerySetObject::QuerySetObject(IReferenceCounters*     pRefC
     wgpuQuerySetDesc.type  = QueryTypeToWGPUQueryType(QueryType);
     wgpuQuerySetDesc.count = HeapSize;
     wgpuQuerySetDesc.label = GetWGPUStringView(QuerySetName);
-
-    if (QueryType == QUERY_TYPE_DURATION)
-        wgpuQuerySetDesc.count *= 2;
 
     m_Type       = QueryType;
     m_QueryCount = wgpuQuerySetDesc.count;
@@ -229,6 +327,8 @@ void QueryManagerWebGPU::QuerySetObject::ResolveQueries(RenderDeviceWebGPUImpl* 
     if (m_AvailableQueries.size() != m_QueryCount)
     {
         WebGPUResourceBase::StagingBufferInfo* pDstStagingBuffer = GetStagingBuffer(pDevice->GetWebGPUDevice(), CPU_ACCESS_READ);
+        if (!pDstStagingBuffer)
+            return; // A later submission can resolve the outstanding queries.
         wgpuCommandEncoderResolveQuerySet(pDeviceContext->GetCommandEncoder(), m_wgpuQuerySet, 0, m_QueryCount, m_wgpuResolveBuffer, 0);
         wgpuCommandEncoderCopyBufferToBuffer(pDeviceContext->GetCommandEncoder(), m_wgpuResolveBuffer, 0, pDstStagingBuffer->wgpuBuffer, 0, m_QueryCount * sizeof(Uint64));
         pDeviceContext->m_PendingStagingReads.emplace(pDstStagingBuffer, RefCntAutoPtr<IObject>{this});

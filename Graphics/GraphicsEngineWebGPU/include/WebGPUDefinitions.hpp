@@ -28,13 +28,6 @@
 
 #include <webgpu/webgpu.h>
 
-#if PLATFORM_WEB
-
-// This Dawn-only feature is not exposed by Emdawnwebgpu.
-inline constexpr WGPUFeatureName WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses = static_cast<WGPUFeatureName>(0x00050003);
-
-#endif
-
 namespace Diligent
 {
 

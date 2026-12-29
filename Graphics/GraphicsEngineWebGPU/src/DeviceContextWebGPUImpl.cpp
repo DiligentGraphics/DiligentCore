@@ -1394,30 +1394,23 @@ void DeviceContextWebGPUImpl::WaitForIdle()
 void DeviceContextWebGPUImpl::BeginQuery(IQuery* pQuery)
 {
     VERIFY(!(m_wgpuRenderPassEncoder && m_wgpuComputePassEncoder), "Another command encoder is currently active");
-    TDeviceContextBase::BeginQuery(pQuery, 0);
-
     QueryWebGPUImpl* pQueryWebGPUImpl = ClassPtrCast<QueryWebGPUImpl>(pQuery);
     QUERY_TYPE       QueryType        = pQueryWebGPUImpl->GetDesc().Type;
-    WGPUQuerySet     wgpuQuerySet     = GetQueryManager().GetQuerySet(QueryType);
-    Uint32           QuerySetIdx      = pQueryWebGPUImpl->GetIndexInsideQuerySet(0);
-
-    VERIFY(wgpuQuerySet != nullptr, "Query set is not initialized for query type");
 
     if (QueryType == QUERY_TYPE_TIMESTAMP)
     {
         LOG_ERROR_MESSAGE("BeginQuery() is disabled for timestamp queries");
+        return;
     }
-    else if (QueryType == QUERY_TYPE_DURATION)
+    TDeviceContextBase::BeginQuery(pQuery, 0);
+    if (QueryType == QUERY_TYPE_DURATION)
+        return; // OnBeginQuery references the current or next pass start.
+
+    if (QueryType == QUERY_TYPE_OCCLUSION)
     {
-        if (m_wgpuRenderPassEncoder)
-            wgpuRenderPassEncoderWriteTimestamp(GetRenderPassCommandEncoder(), wgpuQuerySet, QuerySetIdx);
-        else if (m_wgpuComputePassEncoder)
-            wgpuComputePassEncoderWriteTimestamp(GetComputePassCommandEncoder(), wgpuQuerySet, QuerySetIdx);
-        else
-            wgpuCommandEncoderWriteTimestamp(GetCommandEncoder(), wgpuQuerySet, QuerySetIdx);
-    }
-    else if (QueryType == QUERY_TYPE_OCCLUSION)
-    {
+        const Uint32 QuerySetIdx = pQueryWebGPUImpl->GetOcclusionQueryIndex();
+        if (QuerySetIdx == QueryManagerWebGPU::InvalidIndex)
+            return;
         if (m_OcclusionQueriesStack.size() > 1)
         {
             UNEXPECTED("WebGPU does not support nested occlusion queries");
@@ -1447,21 +1440,11 @@ void DeviceContextWebGPUImpl::EndQuery(IQuery* pQuery)
 
     QueryWebGPUImpl* pQueryWebGPUImpl = ClassPtrCast<QueryWebGPUImpl>(pQuery);
     QUERY_TYPE       QueryType        = pQueryWebGPUImpl->GetDesc().Type;
-    WGPUQuerySet     wgpuQuerySet     = GetQueryManager().GetQuerySet(QueryType);
-    Uint32           QuerySetIdx      = pQueryWebGPUImpl->GetIndexInsideQuerySet(QueryType == QUERY_TYPE_DURATION ? 1 : 0);
-
-    VERIFY(wgpuQuerySet != nullptr, "Query set is not initialized for query type");
 
     if (QueryType == QUERY_TYPE_TIMESTAMP || QueryType == QUERY_TYPE_DURATION)
-    {
-        if (m_wgpuRenderPassEncoder)
-            wgpuRenderPassEncoderWriteTimestamp(GetRenderPassCommandEncoder(), wgpuQuerySet, QuerySetIdx);
-        else if (m_wgpuComputePassEncoder)
-            wgpuComputePassEncoderWriteTimestamp(GetComputePassCommandEncoder(), wgpuQuerySet, QuerySetIdx);
-        else
-            wgpuCommandEncoderWriteTimestamp(GetCommandEncoder(), wgpuQuerySet, QuerySetIdx);
-    }
-    else if (QueryType == QUERY_TYPE_OCCLUSION)
+        return; // OnEndQuery references a pass boundary.
+
+    if (QueryType == QUERY_TYPE_OCCLUSION)
     {
         if (m_OcclusionQueriesStack.empty())
         {
@@ -1472,7 +1455,7 @@ void DeviceContextWebGPUImpl::EndQuery(IQuery* pQuery)
         auto OcclusionQueryItem = m_OcclusionQueriesStack.back();
         m_OcclusionQueriesStack.pop_back();
 
-        if (OcclusionQueryItem.second != QuerySetIdx)
+        if (OcclusionQueryItem.second != pQueryWebGPUImpl->GetOcclusionQueryIndex())
         {
             UNEXPECTED("Unexpected behavior");
             return;
@@ -1775,6 +1758,7 @@ void DeviceContextWebGPUImpl::ResolveTextureSubresource(ITexture*               
 
         wgpuRenderPassDesc.colorAttachmentCount = 1;
         wgpuRenderPassDesc.colorAttachments     = &wgpuRenderPassColorAttachment;
+        wgpuRenderPassDesc.timestampWrites      = GetQueryManager().BeginPass();
 
         WebGPURenderPassEncoderWrapper wgpuRenderPassEncoder{wgpuCommandEncoderBeginRenderPass(GetCommandEncoder(), &wgpuRenderPassDesc)};
         DEV_CHECK_ERR(wgpuRenderPassEncoder != nullptr, "Failed to begin render pass");
@@ -1821,6 +1805,7 @@ WGPUComputePassEncoder DeviceContextWebGPUImpl::GetComputePassCommandEncoder()
         EndCommandEncoders(COMMAND_ENCODER_FLAG_ALL & ~COMMAND_ENCODER_FLAG_COMPUTE);
 
         WGPUComputePassDescriptor wgpuComputePassDesc{};
+        wgpuComputePassDesc.timestampWrites = GetQueryManager().BeginPass();
         m_wgpuComputePassEncoder.Reset(wgpuCommandEncoderBeginComputePass(GetCommandEncoder(), &wgpuComputePassDesc));
         DEV_CHECK_ERR(m_wgpuComputePassEncoder != nullptr, "Failed to begin compute pass");
     }
@@ -1930,6 +1915,7 @@ void DeviceContextWebGPUImpl::CommitRenderTargets()
     }
 
     wgpuRenderPassDesc.occlusionQuerySet = GetQueryManager().GetQuerySet(QUERY_TYPE_OCCLUSION);
+    wgpuRenderPassDesc.timestampWrites   = GetQueryManager().BeginPass();
 
     m_wgpuRenderPassEncoder.Reset(wgpuCommandEncoderBeginRenderPass(GetCommandEncoder(), &wgpuRenderPassDesc));
     DEV_CHECK_ERR(m_wgpuRenderPassEncoder != nullptr, "Failed to begin render pass");
@@ -2055,6 +2041,7 @@ void DeviceContextWebGPUImpl::CommitSubpassRenderTargets()
     wgpuRenderPassDesc.colorAttachments       = RenderPassColorAttachments;
     wgpuRenderPassDesc.colorAttachmentCount   = Subpass.RenderTargetAttachmentCount;
     wgpuRenderPassDesc.depthStencilAttachment = m_pBoundDepthStencil ? &RenderPassDepthStencilAttachment : nullptr;
+    wgpuRenderPassDesc.timestampWrites        = GetQueryManager().BeginPass();
 
     m_wgpuRenderPassEncoder.Reset(wgpuCommandEncoderBeginRenderPass(GetCommandEncoder(), &wgpuRenderPassDesc));
     DEV_CHECK_ERR(m_wgpuRenderPassEncoder != nullptr, "Failed to begin render pass");

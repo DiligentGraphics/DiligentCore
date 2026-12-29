@@ -1,5 +1,5 @@
 /*
- *  Copyright 2023-2024 Diligent Graphics LLC
+ *  Copyright 2023-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -58,20 +58,19 @@ public:
     /// Implementation of IQuery::Invalidate().
     void DILIGENT_CALL_TYPE Invalidate() override final;
 
-    Uint32 GetIndexInsideQuerySet(Uint32 QueryId) const;
+    Uint32 GetOcclusionQueryIndex() const;
 
     bool OnBeginQuery(DeviceContextWebGPUImpl* pContext);
 
     bool OnEndQuery(DeviceContextWebGPUImpl* pContext);
 
 private:
-    bool AllocateQueries();
-
     void DiscardQueries();
 
 private:
-    std::array<Uint32, 2> m_QuerySetIndices    = {QueryManagerWebGPU::InvalidIndex, QueryManagerWebGPU::InvalidIndex};
-    QueryManagerWebGPU*   m_pQueryMgr          = nullptr;
+    std::array<Uint32, 2> m_QuerySetIndices = {QueryManagerWebGPU::InvalidIndex, QueryManagerWebGPU::InvalidIndex};
+    QueryManagerWebGPU&   m_QueryMgr;
+    const QUERY_TYPE      m_QuerySetType;
     Uint64                m_QueryEndFenceValue = 0;
     Uint64                m_RequiredReadbackId = 0;
 };

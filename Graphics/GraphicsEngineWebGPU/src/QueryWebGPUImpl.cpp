@@ -1,5 +1,5 @@
 /*
- *  Copyright 2023-2025 Diligent Graphics LLC
+ *  Copyright 2023-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -40,113 +40,87 @@ QueryWebGPUImpl::QueryWebGPUImpl(IReferenceCounters*     pRefCounters,
         pRefCounters,
         pDevice,
         Desc
-    }
+    },
+    m_QueryMgr{pDevice->GetQueryManager()},
+    m_QuerySetType{Desc.Type == QUERY_TYPE_DURATION ? QUERY_TYPE_TIMESTAMP : Desc.Type}
 // clang-format on
 {
+    if (m_QuerySetType == QUERY_TYPE_TIMESTAMP)
+    {
+        m_QueryMgr.OnCreateTimeQuery();
+    }
 }
 
 QueryWebGPUImpl::~QueryWebGPUImpl()
 {
     DiscardQueries();
-}
-
-bool QueryWebGPUImpl::AllocateQueries()
-{
-    DiscardQueries();
-
-    VERIFY_EXPR(m_pQueryMgr == nullptr);
-    VERIFY_EXPR(m_pContext != nullptr);
-    m_pQueryMgr = &m_pContext->GetQueryManager();
-    VERIFY_EXPR(m_pQueryMgr != nullptr);
-    for (Uint32 Index = 0; Index < (m_Desc.Type == QUERY_TYPE_DURATION ? Uint32{2} : Uint32{1}); ++Index)
+    if (m_QuerySetType == QUERY_TYPE_TIMESTAMP)
     {
-        Uint32& QuerySetIdx = m_QuerySetIndices[Index];
-        VERIFY_EXPR(QuerySetIdx == QueryManagerWebGPU::InvalidIndex);
-        QuerySetIdx = m_pQueryMgr->AllocateQuery(m_Desc.Type);
-
-        if (QuerySetIdx == QueryManagerWebGPU::InvalidIndex)
-        {
-            LOG_ERROR_MESSAGE("Failed to allocate WebGPU query for type ", GetQueryTypeString(m_Desc.Type),
-                              ". Increase the query pool size in EngineWebGPUCreateInfo.");
-            DiscardQueries();
-            return false;
-        }
+        m_QueryMgr.OnDestroyTimeQuery();
     }
-    return true;
 }
 
 void QueryWebGPUImpl::DiscardQueries()
 {
-    for (Uint32& QuerySetIdx : m_QuerySetIndices)
+    for (Uint32& Index : m_QuerySetIndices)
     {
-        if (QuerySetIdx != QueryManagerWebGPU::InvalidIndex)
-        {
-            VERIFY_EXPR(m_pQueryMgr != nullptr);
-            m_pQueryMgr->DiscardQuery(m_Desc.Type, QuerySetIdx);
-            QuerySetIdx = QueryManagerWebGPU::InvalidIndex;
-        }
+        m_QueryMgr.DiscardQuery(m_QuerySetType, Index);
+        Index = QueryManagerWebGPU::InvalidIndex;
     }
-    m_pQueryMgr = nullptr;
 }
 
 bool QueryWebGPUImpl::GetData(void* pData, Uint32 DataSize, bool AutoInvalidate)
 {
     TQueryBase::CheckQueryDataPtr(pData, DataSize);
-    DEV_CHECK_ERR(m_pQueryMgr != nullptr, "Requesting data from query that has not been ended or has been invalidated");
-
-    VERIFY_EXPR(m_pDevice->GetNumImmediateContexts() == 1);
-    DeviceContextWebGPUImpl* pContext = m_pDevice->GetImmediateContext(0);
-    if (pContext->GetCompletedFenceValue() >= m_QueryEndFenceValue &&
-        m_pQueryMgr->HasSuccessfulReadback(m_Desc.Type, m_RequiredReadbackId))
-    {
-        switch (m_Desc.Type)
-        {
-            case QUERY_TYPE_TIMESTAMP:
-            {
-                const Uint64 Timestamp = m_pQueryMgr->GetQueryResult(m_Desc.Type, m_QuerySetIndices[0]);
-                if (pData != nullptr)
-                {
-                    QueryDataTimestamp& QueryData{*reinterpret_cast<QueryDataTimestamp*>(pData)};
-                    QueryData.Counter   = Timestamp;
-                    QueryData.Frequency = 1000000000u; // Nanoseconds to seconds
-                }
-                break;
-            }
-            case QUERY_TYPE_DURATION:
-            {
-                const Uint64 T0 = m_pQueryMgr->GetQueryResult(m_Desc.Type, m_QuerySetIndices[0]);
-                const Uint64 T1 = m_pQueryMgr->GetQueryResult(m_Desc.Type, m_QuerySetIndices[1]);
-                if (pData != nullptr)
-                {
-                    QueryDataDuration& QueryData{*reinterpret_cast<QueryDataDuration*>(pData)};
-                    QueryData.Duration  = T1 - T0;
-                    QueryData.Frequency = 1000000000u; // Nanoseconds to seconds
-                }
-                break;
-            }
-            case QUERY_TYPE_OCCLUSION:
-            {
-                const Uint64 NumSamples = m_pQueryMgr->GetQueryResult(m_Desc.Type, m_QuerySetIndices[0]);
-                if (pData != nullptr)
-                {
-                    QueryDataOcclusion& QueryData{*reinterpret_cast<QueryDataOcclusion*>(pData)};
-                    QueryData.NumSamples = NumSamples;
-                }
-                break;
-            }
-            default:
-                UNEXPECTED("Unexpected query type");
-        }
-
-        if (pData != nullptr && AutoInvalidate)
-            Invalidate();
-
-        return true;
-    }
-    else
-    {
+    if (GetState() != QueryState::Ended || m_pContext->GetCompletedFenceValue() < m_QueryEndFenceValue)
         return false;
+
+    if (m_QuerySetType == QUERY_TYPE_OCCLUSION && m_QuerySetIndices[0] == QueryManagerWebGPU::InvalidIndex)
+        return false;
+
+    // A timestamp issued before the first pass may still be unwritten if
+    // the submission contained no passes. Never return stale slot contents.
+    const bool Valid = m_QuerySetType != QUERY_TYPE_TIMESTAMP ||
+        m_QueryMgr.IsTimestampWritten(m_QuerySetIndices[m_Desc.Type == QUERY_TYPE_DURATION ? 1 : 0]);
+    if (Valid && !m_QueryMgr.HasSuccessfulReadback(m_QuerySetType, m_RequiredReadbackId))
+        return false;
+
+    if (pData == nullptr)
+        return true;
+
+    constexpr Uint64 Frequency = 1'000'000'000u; // WebGPU timestamps are in nanoseconds.
+    const Uint64     Value     = Valid ? m_QueryMgr.GetQueryResult(m_QuerySetType, m_QuerySetIndices[0]) : 0;
+    switch (m_Desc.Type)
+    {
+        case QUERY_TYPE_TIMESTAMP:
+        {
+            QueryDataTimestamp& Data = *static_cast<QueryDataTimestamp*>(pData);
+            Data.Counter             = Value;
+            Data.Frequency           = Valid ? Frequency : 0;
+            break;
+        }
+        case QUERY_TYPE_DURATION:
+        {
+            const Uint64 End = Valid ? m_QueryMgr.GetQueryResult(m_QuerySetType, m_QuerySetIndices[1]) : 0;
+            // A counter reset invalidates the interval. Quantized timestamps may be equal.
+            QueryDataDuration& Data = *static_cast<QueryDataDuration*>(pData);
+            Data.Duration           = End >= Value ? End - Value : 0;
+            Data.Frequency          = Valid && End >= Value ? Frequency : 0;
+            break;
+        }
+        case QUERY_TYPE_OCCLUSION:
+            static_cast<QueryDataOcclusion*>(pData)->NumSamples = Value;
+            break;
+
+        default:
+            UNEXPECTED("Unexpected query type");
     }
+
+    if (AutoInvalidate)
+    {
+        Invalidate();
+    }
+    return true;
 }
 
 void QueryWebGPUImpl::Invalidate()
@@ -155,38 +129,50 @@ void QueryWebGPUImpl::Invalidate()
     TQueryBase::Invalidate();
 }
 
-Uint32 QueryWebGPUImpl::GetIndexInsideQuerySet(Uint32 QueryId) const
+Uint32 QueryWebGPUImpl::GetOcclusionQueryIndex() const
 {
-    VERIFY_EXPR(QueryId == 0 || m_Desc.Type == QUERY_TYPE_DURATION && QueryId == 1);
-    return m_QuerySetIndices[QueryId];
+    VERIFY_EXPR(m_Desc.Type == QUERY_TYPE_OCCLUSION);
+    return m_QuerySetIndices[0];
 }
 
 bool QueryWebGPUImpl::OnBeginQuery(DeviceContextWebGPUImpl* pContext)
 {
     TQueryBase::OnBeginQuery(pContext);
-    return AllocateQueries();
+    DiscardQueries();
+    m_QuerySetIndices[0] = m_Desc.Type == QUERY_TYPE_DURATION ?
+        m_QueryMgr.AcquirePassStart(pContext->IsPassActive()) :
+        m_QueryMgr.AllocateQuery(m_QuerySetType);
+    return m_QuerySetIndices[0] != QueryManagerWebGPU::InvalidIndex;
 }
 
 bool QueryWebGPUImpl::OnEndQuery(DeviceContextWebGPUImpl* pContext)
 {
     TQueryBase::OnEndQuery(pContext);
+    if (m_Desc.Type == QUERY_TYPE_DURATION && !m_QueryMgr.IsTimestampWritten(m_QuerySetIndices[0]))
+    {
+        // An empty scope has no GPU result. Release its reservation for the next pass.
+        DiscardQueries();
+        m_QueryEndFenceValue = 0;
+        return true;
+    }
 
     if (m_Desc.Type == QUERY_TYPE_TIMESTAMP)
     {
-        if (!AllocateQueries())
-            return false;
+        DiscardQueries();
+        m_QuerySetIndices[0] = m_QueryMgr.AcquirePassEnd();
+    }
+    else if (m_Desc.Type == QUERY_TYPE_DURATION)
+    {
+        m_QuerySetIndices[1] = m_QueryMgr.AcquirePassEnd();
     }
 
-    if (m_QuerySetIndices[0] == QueryManagerWebGPU::InvalidIndex || (m_Desc.Type == QUERY_TYPE_DURATION && m_QuerySetIndices[1] == QueryManagerWebGPU::InvalidIndex))
-    {
-        LOG_ERROR_MESSAGE("Query '", m_Desc.Name, "' is invalid: WebGPU query allocation failed");
+    if (m_QuerySetIndices[0] == QueryManagerWebGPU::InvalidIndex)
         return false;
-    }
 
     // Each submission resolves the whole set while this query owns its slots.
     // A successful snapshot from this submission or any later one is sufficient.
     m_QueryEndFenceValue = pContext->GetNextFenceValue();
-    m_RequiredReadbackId = m_pQueryMgr->GetNextReadbackId(m_Desc.Type);
+    m_RequiredReadbackId = m_QueryMgr.GetNextReadbackId(m_QuerySetType);
     return true;
 }
 
