@@ -144,7 +144,8 @@ private:
     std::atomic<Uint32>     m_NumTimeQueries{0};
     std::vector<Timestamp>  m_Timestamps;
     WGPUPassTimestampWrites m_PassTimestamps{};
-    Uint32                  m_NextPassStart = InvalidIndex;
+    Uint32                  m_NextPassStart  = InvalidIndex;
+    bool                    m_AnyPassStarted = false;
 };
 
 } // namespace Diligent

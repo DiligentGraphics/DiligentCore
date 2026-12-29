@@ -127,6 +127,8 @@ void QueryManagerWebGPU::ReleasePassTimestamps()
 
 const WGPUPassTimestampWrites* QueryManagerWebGPU::BeginPass()
 {
+    m_AnyPassStarted = true;
+
     // Queries can be issued after the pass starts, when it is too late to
     // change the descriptor. Sample while any time query objects exist.
     if (m_NumTimeQueries.load(std::memory_order_relaxed) == 0)
@@ -162,8 +164,11 @@ const WGPUPassTimestampWrites* QueryManagerWebGPU::BeginPass()
 
 Uint32 QueryManagerWebGPU::AcquirePassStart(bool InsidePass)
 {
-    if (InsidePass && m_PassTimestamps.querySet)
+    if (InsidePass)
     {
+        if (!m_PassTimestamps.querySet)
+            return InvalidIndex;
+
         const Uint32 Index = m_PassTimestamps.beginningOfPassWriteIndex;
         ++m_Timestamps[Index].RefCount;
         return Index;
@@ -183,9 +188,9 @@ Uint32 QueryManagerWebGPU::AcquirePassStart(bool InsidePass)
 
 Uint32 QueryManagerWebGPU::AcquirePassEnd()
 {
-    // Before the first pass a standalone timestamp refers to its start.
+    // Only a timestamp issued before the first pass can use the next pass start.
     if (!m_PassTimestamps.querySet)
-        return AcquirePassStart(false);
+        return m_AnyPassStarted ? InvalidIndex : AcquirePassStart(false);
 
     const Uint32 Index = m_PassTimestamps.endOfPassWriteIndex;
     ++m_Timestamps[Index].RefCount;
@@ -205,6 +210,7 @@ Uint64 QueryManagerWebGPU::GetQueryResult(QUERY_TYPE Type, Uint32 Index) const
 void QueryManagerWebGPU::ResolveQuerySet(RenderDeviceWebGPUImpl* pDevice, DeviceContextWebGPUImpl* pDeviceContext)
 {
     ReleasePassTimestamps();
+    m_AnyPassStarted = false;
     for (Uint32 QueryType = QUERY_TYPE_UNDEFINED + 1; QueryType < QUERY_TYPE_NUM_TYPES; ++QueryType)
     {
         auto& pQuerySetObject = m_QuerySets[QueryType];

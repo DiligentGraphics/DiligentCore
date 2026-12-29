@@ -665,6 +665,57 @@ TEST_F(QueryTest, WebGPUSharedPassTimestamps)
     EXPECT_EQ(Last.Counter, 0u);
 }
 
+// Create the first time queries after a pass has started. Its missing timestamps
+// must stay invalid even when the next pass records both boundaries.
+TEST_F(QueryTest, WebGPUUntimedPass)
+{
+    GPUTestingEnvironment*  pEnv     = GPUTestingEnvironment::GetInstance();
+    IRenderDevice*          pDevice  = pEnv->GetDevice();
+    IDeviceContext*         pContext = pEnv->GetDeviceContext();
+    const RenderDeviceInfo& Info     = pDevice->GetDeviceInfo();
+    if (!Info.IsWebGPUDevice() || !Info.Features.TimestampQueries || !Info.Features.DurationQueries)
+    {
+        GTEST_SKIP() << "WebGPU time queries are unavailable";
+    }
+
+    GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
+
+    DrawQuad(pContext);
+    RefCntAutoPtr<IQuery> pInside, pAfter, pDuration;
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_TIMESTAMP}, &pInside);
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_TIMESTAMP}, &pAfter);
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_DURATION}, &pDuration);
+    ASSERT_TRUE(pInside && pAfter && pDuration);
+
+    pContext->EndQuery(pInside);
+    pContext->BeginQuery(pDuration);
+    pContext->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+    pContext->EndQuery(pAfter);
+    DrawQuad(pContext);
+    pContext->EndQuery(pDuration);
+    pContext->WaitForIdle();
+
+    QueryDataTimestamp Inside, After;
+    QueryDataDuration  Duration;
+    ASSERT_TRUE(pInside->GetData(&Inside, sizeof(Inside)));
+    ASSERT_TRUE(pAfter->GetData(&After, sizeof(After)));
+    ASSERT_TRUE(pDuration->GetData(&Duration, sizeof(Duration)));
+    EXPECT_EQ(Inside.Frequency, 0u);
+    EXPECT_EQ(After.Frequency, 0u);
+    EXPECT_EQ(Duration.Frequency, 0u);
+
+    // Reuse the queries before the first pass of a new submission.
+    pContext->EndQuery(pInside);
+    pContext->BeginQuery(pDuration);
+    DrawQuad(pContext);
+    pContext->EndQuery(pDuration);
+    pContext->WaitForIdle();
+    ASSERT_TRUE(pInside->GetData(&Inside, sizeof(Inside)));
+    ASSERT_TRUE(pDuration->GetData(&Duration, sizeof(Duration)));
+    EXPECT_EQ(Inside.Frequency, 1'000'000'000u);
+    EXPECT_EQ(Duration.Frequency, Inside.Frequency);
+}
+
 // Simulate presenting multiple canvases while retaining a duration query.
 // The next query must be ready after a single WaitForIdle().
 TEST_F(QueryTest, WebGPURetainedQueryReadback)

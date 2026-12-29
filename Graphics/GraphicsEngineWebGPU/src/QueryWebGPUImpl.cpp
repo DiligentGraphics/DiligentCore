@@ -148,26 +148,28 @@ bool QueryWebGPUImpl::OnBeginQuery(DeviceContextWebGPUImpl* pContext)
 bool QueryWebGPUImpl::OnEndQuery(DeviceContextWebGPUImpl* pContext)
 {
     TQueryBase::OnEndQuery(pContext);
-    if (m_Desc.Type == QUERY_TYPE_DURATION && !m_QueryMgr.IsTimestampWritten(m_QuerySetIndices[0]))
-    {
-        // An empty scope has no GPU result. Release its reservation for the next pass.
-        DiscardQueries();
-        m_QueryEndFenceValue = 0;
-        return true;
-    }
 
     if (m_Desc.Type == QUERY_TYPE_TIMESTAMP)
     {
         DiscardQueries();
         m_QuerySetIndices[0] = m_QueryMgr.AcquirePassEnd();
     }
-    else if (m_Desc.Type == QUERY_TYPE_DURATION)
+    else if (m_Desc.Type == QUERY_TYPE_DURATION && m_QueryMgr.IsTimestampWritten(m_QuerySetIndices[0]))
     {
         m_QuerySetIndices[1] = m_QueryMgr.AcquirePassEnd();
     }
 
-    if (m_QuerySetIndices[0] == QueryManagerWebGPU::InvalidIndex)
-        return false;
+    const Uint32 EndIndex = m_QuerySetIndices[m_Desc.Type == QUERY_TYPE_DURATION ? 1 : 0];
+    if (EndIndex == QueryManagerWebGPU::InvalidIndex)
+    {
+        if (m_QuerySetType != QUERY_TYPE_TIMESTAMP)
+            return false;
+
+        // An empty scope or an untimed pass has no GPU result.
+        DiscardQueries();
+        m_QueryEndFenceValue = 0;
+        return true;
+    }
 
     // Queries ending in the same submission share one snapshot of the set.
     m_QueryEndFenceValue = pContext->GetNextFenceValue();
