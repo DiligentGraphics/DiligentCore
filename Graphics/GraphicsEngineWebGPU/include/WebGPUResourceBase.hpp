@@ -64,6 +64,11 @@ public:
     bool   HasSuccessfulReadback(Uint64 ReadbackId) const { return m_LastSuccessfulReadbackId >= ReadbackId; }
 
 protected:
+    bool HasPendingReadback(Uint64 RequiredId) const
+    {
+        return m_LastSubmittedReadbackId >= RequiredId && m_LastCompletedReadbackId < m_LastSubmittedReadbackId;
+    }
+
     void* Map(MAP_TYPE MapType, Uint64 Offset);
     void  Unmap();
 

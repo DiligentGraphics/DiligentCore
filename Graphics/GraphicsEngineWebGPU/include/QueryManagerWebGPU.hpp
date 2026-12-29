@@ -71,7 +71,7 @@ public:
     Uint32                         AcquirePassEnd();
     bool                           IsTimestampWritten(Uint32 Index) const { return Index != InvalidIndex && m_Timestamps[Index].Written; }
 
-    Uint64 GetNextReadbackId(QUERY_TYPE Type) const { return m_QuerySets[Type]->GetNextReadbackId(); }
+    Uint64 RequestReadback(QUERY_TYPE Type) { return m_QuerySets[Type]->RequestReadback(); }
 
     bool HasSuccessfulReadback(QUERY_TYPE Type, Uint64 ReadbackId) const { return m_QuerySets[Type]->HasSuccessfulReadback(ReadbackId); }
 
@@ -101,6 +101,12 @@ private:
 
         Uint32 GetMaxAllocatedQueries() const;
 
+        Uint64 RequestReadback()
+        {
+            m_RequiredReadbackId = GetNextReadbackId();
+            return m_RequiredReadbackId;
+        }
+
         void ResolveQueries(RenderDeviceWebGPUImpl* pDevice, DeviceContextWebGPUImpl* pDeviceContext);
 
         const DeviceObjectAttribs& DILIGENT_CALL_TYPE GetDesc() const override final;
@@ -120,6 +126,7 @@ private:
         QUERY_TYPE m_Type                = QUERY_TYPE_UNDEFINED;
         Uint32     m_QueryCount          = 0;
         Uint32     m_MaxAllocatedQueries = 0;
+        Uint64     m_RequiredReadbackId  = 0;
     };
 
     void ReleasePassTimestamps();

@@ -665,6 +665,48 @@ TEST_F(QueryTest, WebGPUSharedPassTimestamps)
     EXPECT_EQ(Last.Counter, 0u);
 }
 
+// Simulate presenting multiple canvases while retaining a duration query.
+// The next query must be ready after a single WaitForIdle().
+TEST_F(QueryTest, WebGPURetainedQueryReadback)
+{
+    GPUTestingEnvironment* pEnv     = GPUTestingEnvironment::GetInstance();
+    IRenderDevice*         pDevice  = pEnv->GetDevice();
+    IDeviceContext*        pContext = pEnv->GetDeviceContext();
+    if (!pDevice->GetDeviceInfo().IsWebGPUDevice() || !pDevice->GetDeviceInfo().Features.DurationQueries)
+    {
+        GTEST_SKIP() << "WebGPU duration queries are unavailable";
+    }
+
+    GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
+
+    RefCntAutoPtr<IQuery> pFirst, pSecond;
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_DURATION}, &pFirst);
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_DURATION}, &pSecond);
+    ASSERT_TRUE(pFirst && pSecond);
+
+    pContext->BeginQuery(pFirst);
+    DrawQuad(pContext);
+    pContext->EndQuery(pFirst);
+
+    // Each Present() calls Flush(). Resolving the same result on every flush
+    // would exhaust all 16 staging buffers before the browser can run callbacks.
+    for (Uint32 i = 0; i < 16; ++i)
+    {
+        pContext->Flush();
+    }
+
+    pContext->BeginQuery(pSecond);
+    DrawQuad(pContext);
+    pContext->EndQuery(pSecond);
+    pContext->WaitForIdle();
+
+    QueryDataDuration Data;
+    ASSERT_TRUE(pFirst->GetData(&Data, sizeof(Data)));
+    EXPECT_EQ(Data.Frequency, 1'000'000'000u);
+    ASSERT_TRUE(pSecond->GetData(&Data, sizeof(Data)));
+    EXPECT_EQ(Data.Frequency, 1'000'000'000u);
+}
+
 // An empty frame produces invalid timestamps. The helper must discard that
 // pair and return the following frame's measurement on the next poll.
 TEST_F(QueryTest, WebGPUDurationHelperEmptyFrame)

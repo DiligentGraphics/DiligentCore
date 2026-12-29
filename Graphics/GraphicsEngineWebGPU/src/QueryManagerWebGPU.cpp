@@ -324,15 +324,22 @@ Uint32 QueryManagerWebGPU::QuerySetObject::GetMaxAllocatedQueries() const
 
 void QueryManagerWebGPU::QuerySetObject::ResolveQueries(RenderDeviceWebGPUImpl* pDevice, DeviceContextWebGPUImpl* pDeviceContext)
 {
-    if (m_AvailableQueries.size() != m_QueryCount)
+    // A retained query can reuse its snapshot. Retry on a later flush if the
+    // latest map failed, or resolve immediately when a newer query ends.
+    if (m_AvailableQueries.size() == m_QueryCount ||
+        HasSuccessfulReadback(m_RequiredReadbackId) ||
+        HasPendingReadback(m_RequiredReadbackId))
     {
-        WebGPUResourceBase::StagingBufferInfo* pDstStagingBuffer = GetStagingBuffer(pDevice->GetWebGPUDevice(), CPU_ACCESS_READ);
-        if (!pDstStagingBuffer)
-            return; // A later submission can resolve the outstanding queries.
-        wgpuCommandEncoderResolveQuerySet(pDeviceContext->GetCommandEncoder(), m_wgpuQuerySet, 0, m_QueryCount, m_wgpuResolveBuffer, 0);
-        wgpuCommandEncoderCopyBufferToBuffer(pDeviceContext->GetCommandEncoder(), m_wgpuResolveBuffer, 0, pDstStagingBuffer->wgpuBuffer, 0, m_QueryCount * sizeof(Uint64));
-        pDeviceContext->m_PendingStagingReads.emplace(pDstStagingBuffer, RefCntAutoPtr<IObject>{this});
+        return;
     }
+
+    WebGPUResourceBase::StagingBufferInfo* pDstStagingBuffer = GetStagingBuffer(pDevice->GetWebGPUDevice(), CPU_ACCESS_READ);
+    if (!pDstStagingBuffer)
+        return; // A later submission can resolve the outstanding queries.
+
+    wgpuCommandEncoderResolveQuerySet(pDeviceContext->GetCommandEncoder(), m_wgpuQuerySet, 0, m_QueryCount, m_wgpuResolveBuffer, 0);
+    wgpuCommandEncoderCopyBufferToBuffer(pDeviceContext->GetCommandEncoder(), m_wgpuResolveBuffer, 0, pDstStagingBuffer->wgpuBuffer, 0, m_QueryCount * sizeof(Uint64));
+    pDeviceContext->m_PendingStagingReads.emplace(pDstStagingBuffer, RefCntAutoPtr<IObject>{this});
 }
 
 const DeviceObjectAttribs& QueryManagerWebGPU::QuerySetObject::GetDesc() const

@@ -169,10 +169,9 @@ bool QueryWebGPUImpl::OnEndQuery(DeviceContextWebGPUImpl* pContext)
     if (m_QuerySetIndices[0] == QueryManagerWebGPU::InvalidIndex)
         return false;
 
-    // Each submission resolves the whole set while this query owns its slots.
-    // A successful snapshot from this submission or any later one is sufficient.
+    // Queries ending in the same submission share one snapshot of the set.
     m_QueryEndFenceValue = pContext->GetNextFenceValue();
-    m_RequiredReadbackId = m_QueryMgr.GetNextReadbackId(m_QuerySetType);
+    m_RequiredReadbackId = m_QueryMgr.RequestReadback(m_QuerySetType);
     return true;
 }
 
