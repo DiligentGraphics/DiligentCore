@@ -633,6 +633,45 @@ protected:
 std::unique_ptr<CreateObjFromNativeResTestBase> TextureCreationTest::pCreateObjFromNativeRes;
 RefCntAutoPtr<ISampler>                         TextureCreationTest::pSampler;
 
+// Check that Vulkan rejects unmapped formats and reports stencil views like their depth-stencil images.
+TEST(TextureFormatTest, VulkanFormatSupport)
+{
+    IRenderDevice* pDevice = GPUTestingEnvironment::GetInstance()->GetDevice();
+    if (!pDevice->GetDeviceInfo().IsVulkanDevice())
+    {
+        GTEST_SKIP() << "This test requires Vulkan because texture format mappings differ across backends";
+    }
+
+    constexpr TEXTURE_FORMAT UnmappedFormats[] = {
+        TEX_FORMAT_R1_UNORM,
+        TEX_FORMAT_RG8_B8G8_UNORM,
+        TEX_FORMAT_G8R8_G8B8_UNORM,
+        TEX_FORMAT_R10G10B10_XR_BIAS_A2_UNORM,
+    };
+    for (TEXTURE_FORMAT Format : UnmappedFormats)
+    {
+        const TextureFormatInfo& Info = pDevice->GetTextureFormatInfo(Format);
+        SCOPED_TRACE(Info.Name);
+        EXPECT_FALSE(Info.Supported);
+
+        const TextureFormatInfoExt& Ext = pDevice->GetTextureFormatInfoExt(Format);
+        EXPECT_FALSE(Ext.Supported);
+        EXPECT_EQ(Ext.BindFlags, BIND_NONE);
+        EXPECT_EQ(Ext.Dimensions, RESOURCE_DIMENSION_SUPPORT_NONE);
+        EXPECT_EQ(Ext.SampleCounts, SAMPLE_COUNT_NONE);
+        EXPECT_FALSE(Ext.Filterable);
+
+        SparseTextureFormatInfo SparseInfo;
+        EXPECT_FALSE(pDevice->GetSparseTextureFormatInfo(Format, RESOURCE_DIM_TEX_2D, 1, SparseInfo));
+    }
+
+    EXPECT_TRUE(pDevice->GetTextureFormatInfo(TEX_FORMAT_RGBA8_UNORM).Supported);
+    EXPECT_EQ(pDevice->GetTextureFormatInfo(TEX_FORMAT_X24_TYPELESS_G8_UINT).Supported,
+              pDevice->GetTextureFormatInfo(TEX_FORMAT_D24_UNORM_S8_UINT).Supported);
+    EXPECT_EQ(pDevice->GetTextureFormatInfo(TEX_FORMAT_X32_TYPELESS_G8X24_UINT).Supported,
+              pDevice->GetTextureFormatInfo(TEX_FORMAT_D32_FLOAT_S8X24_UINT).Supported);
+}
+
 TEST_P(TextureCreationTest, CreateTexture)
 {
     auto* pEnv    = GPUTestingEnvironment::GetInstance();

@@ -201,8 +201,22 @@ RenderDeviceVkImpl::RenderDeviceVkImpl(IReferenceCounters*                      
         m_QueryMgrs.emplace_back(std::make_unique<QueryManagerVk>(this, EngineCI.QueryPoolSizes, SoftwareQueueIndex{q}));
     }
 
-    for (Uint32 fmt = 1; fmt < m_TextureFormatsInfo.size(); ++fmt)
-        m_TextureFormatsInfo[fmt].Supported = true; // We will test every format on a specific hardware device
+    for (TextureFormatInfoExt& FmtInfo : m_TextureFormatsInfo)
+    {
+        TEXTURE_FORMAT Format = FmtInfo.Format;
+        if (FmtInfo.ComponentType == COMPONENT_TYPE_DEPTH_STENCIL)
+        {
+            // Stencil-only views use the underlying depth-stencil image format.
+            Format = GetDefaultTextureViewFormat(Format, TEXTURE_VIEW_DEPTH_STENCIL, BIND_DEPTH_STENCIL);
+        }
+
+        // TestTextureFormat queries device-specific capabilities on demand.
+        FmtInfo.Supported = TexFormatToVkFormat(Format) != VK_FORMAT_UNDEFINED;
+        if (!FmtInfo.Supported)
+        {
+            FmtInfo.Filterable = false;
+        }
+    }
 
     InitShaderCompilationThreadPool(EngineCI.pAsyncShaderCompilationThreadPool, EngineCI.NumAsyncShaderCompilationThreads);
 }
@@ -791,9 +805,12 @@ Bool RenderDeviceVkImpl::GetSparseTextureFormatInfo(TEXTURE_FORMAT           Tex
     if (ComponentType == COMPONENT_TYPE_UNDEFINED)
         return false;
 
+    const VkFormat vkFormat = TexFormatToVkFormat(TexFormat);
+    if (vkFormat == VK_FORMAT_UNDEFINED)
+        return false;
+
     const VkPhysicalDevice      vkDevice       = m_PhysicalDevice->GetVkDeviceHandle();
     const VkImageType           vkType         = Dimension == RESOURCE_DIM_TEX_3D ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
-    const VkFormat              vkFormat       = TexFormatToVkFormat(TexFormat);
     const VkImageUsageFlags     vkDefaultUsage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     const VkSampleCountFlagBits vkSampleCount  = static_cast<VkSampleCountFlagBits>(SampleCount);
 
