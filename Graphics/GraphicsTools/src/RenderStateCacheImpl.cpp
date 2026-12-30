@@ -56,30 +56,32 @@ namespace Diligent
 
 Bool RenderStateCacheImpl::WriteToBlob(Uint32 ContentVersion, IDataBlob** ppBlob)
 {
-    if (ContentVersion == ~0u)
+    const Uint32 LoadedVersion = GetContentVersion();
+
+    // The first archive establishes the content version even if the cache is empty.
+    if (LoadedVersion == ~0u || !m_pArchiver->IsEmpty())
     {
-        ContentVersion = GetContentVersion();
         if (ContentVersion == ~0u)
-            ContentVersion = 0;
+        {
+            ContentVersion = LoadedVersion != ~0u ? LoadedVersion : 0;
+        }
+
+        RefCntAutoPtr<IDataBlob> pNewData;
+        m_pArchiver->SerializeToBlob(ContentVersion, &pNewData);
+        if (!pNewData)
+        {
+            LOG_ERROR_MESSAGE("Failed to serialize render state data");
+            return false;
+        }
+
+        if (!m_pDearchiver->LoadArchive(pNewData, ContentVersion))
+        {
+            LOG_ERROR_MESSAGE("Failed to add new render state data to existing archive");
+            return false;
+        }
+
+        m_pArchiver->Reset();
     }
-
-    // Load new render states from archiver to dearchiver
-
-    RefCntAutoPtr<IDataBlob> pNewData;
-    m_pArchiver->SerializeToBlob(ContentVersion, &pNewData);
-    if (!pNewData)
-    {
-        LOG_ERROR_MESSAGE("Failed to serialize render state data");
-        return false;
-    }
-
-    if (!m_pDearchiver->LoadArchive(pNewData, ContentVersion))
-    {
-        LOG_ERROR_MESSAGE("Failed to add new render state data to existing archive");
-        return false;
-    }
-
-    m_pArchiver->Reset();
 
     return m_pDearchiver->Store(ppBlob);
 }

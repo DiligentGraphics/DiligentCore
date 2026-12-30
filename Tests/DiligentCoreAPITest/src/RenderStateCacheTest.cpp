@@ -1594,6 +1594,36 @@ TEST(RenderStateCacheTest, BrokenPSO)
 }
 
 
+// Verify that an empty cache preserves its version across exports and defaults to version zero after Reset().
+TEST(RenderStateCacheTest, ExportEmptyCache)
+{
+    GPUTestingEnvironment* pEnv = GPUTestingEnvironment::GetInstance();
+    if (pEnv->GetArchiverFactory() == nullptr)
+    {
+        GTEST_SKIP() << "Archiver library is not loaded";
+    }
+
+    RefCntAutoPtr<IRenderStateCache> pCache = CreateCache(pEnv->GetDevice(), false);
+    ASSERT_NE(pCache, nullptr);
+
+    const auto CheckExport = [&](Uint32 Version, Uint32 ExpectedVersion) {
+        RefCntAutoPtr<IDataBlob> pData;
+        ASSERT_TRUE(pCache->WriteToBlob(Version, &pData));
+        EXPECT_EQ(pCache->GetContentVersion(), ExpectedVersion);
+
+        RefCntAutoPtr<IRenderStateCache> pLoadedCache = CreateCache(pEnv->GetDevice(), false);
+        ASSERT_NE(pLoadedCache, nullptr);
+        ASSERT_TRUE(pLoadedCache->Load(pData, ExpectedVersion));
+    };
+
+    CheckExport(ContentVersion, ContentVersion);
+    CheckExport(~0u, ContentVersion);
+
+    pCache->Reset();
+    EXPECT_EQ(pCache->GetContentVersion(), ~0u);
+    CheckExport(~0u, 0);
+}
+
 TEST(RenderStateCacheTest, AppendData)
 {
     auto* pEnv    = GPUTestingEnvironment::GetInstance();

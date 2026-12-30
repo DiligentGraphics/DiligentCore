@@ -1233,6 +1233,7 @@ void ArchiveGraphicsShaders(bool CompileAsync)
     RefCntAutoPtr<IArchiver> pArchiver;
     pArchiverFactory->CreateArchiver(pSerializationDevice, &pArchiver);
     ASSERT_NE(pArchiver, nullptr);
+    EXPECT_TRUE(pArchiver->IsEmpty());
 
     ShaderCreateInfo VertexShaderCI;
     ShaderCreateInfo PixelShaderCI;
@@ -1252,6 +1253,7 @@ void ArchiveGraphicsShaders(bool CompileAsync)
     EXPECT_TRUE(pArchiver->AddShader(pSerializedPS));
     EXPECT_TRUE(pArchiver->AddShader(pSerializedVS2));
     EXPECT_TRUE(pArchiver->AddShader(pSerializedPS2));
+    EXPECT_FALSE(pArchiver->IsEmpty());
 
     EXPECT_EQ(pArchiver->GetShader(VertexShaderCI.Desc.Name), pSerializedVS);
     EXPECT_EQ(pArchiver->GetShader(PixelShaderCI.Desc.Name), pSerializedPS);
@@ -1261,6 +1263,10 @@ void ArchiveGraphicsShaders(bool CompileAsync)
     pArchiver->SerializeToBlob(ContentVersion, &pArchive);
     ASSERT_NE(pArchive, nullptr);
     EXPECT_TRUE(pArchiverFactory->PrintArchiveContent(pArchive));
+
+    EXPECT_FALSE(pArchiver->IsEmpty());
+    pArchiver->Reset();
+    EXPECT_TRUE(pArchiver->IsEmpty());
 
     pDearchiver->LoadArchive(pArchive, ContentVersion, /*MakeCopy = */ true);
     // Clear the archive data to ensure that it is properly copied
@@ -1583,6 +1589,7 @@ void TestComputePipeline(PSO_ARCHIVE_FLAGS ArchiveFlags, bool CompileAsync = fal
             pSerializationDevice->CreateComputePipelineState(PSOCreateInfo, ArchiveInfo, &pSerializedPSO);
             ASSERT_NE(pSerializedPSO, nullptr);
             ASSERT_TRUE(pArchiver->AddPipelineState(pSerializedPSO));
+            EXPECT_FALSE(pArchiver->IsEmpty());
             EXPECT_EQ(pArchiver->GetPipelineState(PSOCreateInfo.PSODesc.PipelineType, PSOCreateInfo.PSODesc.Name), pSerializedPSO);
             EXPECT_EQ(pArchiver->GetPipelineState(PIPELINE_TYPE_COMPUTE, "Non-existing PSO name"), nullptr);
 
@@ -1595,7 +1602,9 @@ void TestComputePipeline(PSO_ARCHIVE_FLAGS ArchiveFlags, bool CompileAsync = fal
             if (ArchiveFlags & PSO_ARCHIVE_FLAG_DO_NOT_PACK_SIGNATURES)
             {
                 pArchiver->Reset();
+                EXPECT_TRUE(pArchiver->IsEmpty());
                 ASSERT_TRUE(pArchiver->AddPipelineResourceSignature(pSerializedPRS));
+                EXPECT_FALSE(pArchiver->IsEmpty());
 
                 pArchiver->SerializeToBlob(ContentVersion, &pSignArchive);
                 ASSERT_NE(pSignArchive, nullptr);

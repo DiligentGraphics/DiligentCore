@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -195,6 +195,9 @@ DILIGENT_BEGIN_INTERFACE(IArchiver, IObject)
     ///             so the application **must not** call Release() unless it also explicitly calls AddRef().
     VIRTUAL IPipelineResourceSignature* METHOD(GetPipelineResourceSignature)(THIS_
                                                                              const char* PRSName) PURE;
+
+    /// Returns true if the archiver contains no resources.
+    VIRTUAL Bool METHOD(IsEmpty)(THIS) CONST PURE;
 };
 DILIGENT_END_INTERFACE
 
@@ -210,6 +213,7 @@ DILIGENT_END_INTERFACE
 #    define IArchiver_GetShader(This, ...)                    CALL_IFACE_METHOD(Archiver, GetShader,                    This, __VA_ARGS__)
 #    define IArchiver_GetPipelineState(This, ...)             CALL_IFACE_METHOD(Archiver, GetPipelineState,             This, __VA_ARGS__)
 #    define IArchiver_GetPipelineResourceSignature(This, ...) CALL_IFACE_METHOD(Archiver, GetPipelineResourceSignature, This, __VA_ARGS__)
+#    define IArchiver_IsEmpty(This)                           CALL_IFACE_METHOD(Archiver, IsEmpty,                      This)
 
 #endif
 

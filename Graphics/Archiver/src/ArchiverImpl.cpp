@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -254,13 +254,12 @@ Bool ArchiverImpl::SerializeToStream(Uint32 ContentVersion, IFileStream* pStream
     return pStream->Write(pDataBlob->GetConstDataPtr(), pDataBlob->GetSize());
 }
 
-template <typename ObjectImplType,
-          typename IfaceType>
-bool AddObjectToArchive(IfaceType*                                                           pObject,
-                        const char*                                                          ObjectTypeStr,
-                        const INTERFACE_ID&                                                  SerializedObjIID,
-                        std::mutex&                                                          Mtx,
-                        std::unordered_map<HashMapStringKey, RefCntAutoPtr<ObjectImplType>>& Objects)
+template <typename ObjectImplType, typename IfaceType>
+bool ArchiverImpl::AddObjectToArchive(IfaceType*                          pObject,
+                                      const char*                         ObjectTypeStr,
+                                      const INTERFACE_ID&                 SerializedObjIID,
+                                      std::mutex&                         Mtx,
+                                      NamedObjectHashMap<ObjectImplType>& Objects)
 {
     DEV_CHECK_ERR(pObject != nullptr, ObjectTypeStr, " must not be null");
     if (pObject == nullptr)
@@ -277,13 +276,14 @@ bool AddObjectToArchive(IfaceType*                                              
     std::lock_guard<std::mutex> Guard{Mtx};
 
     auto it_inserted = Objects.emplace(HashMapStringKey{Name, true}, pSerializedObj);
-    if (!it_inserted.second && it_inserted.first->second != pSerializedObj)
+    if (it_inserted.second)
     {
-        if (*it_inserted.first->second != *pSerializedObj)
-        {
-            LOG_ERROR_MESSAGE(ObjectTypeStr, " with name '", Name, "' is already present in the archive. All objects must use distinct names.");
-            return false;
-        }
+        m_IsEmpty.store(false, std::memory_order_relaxed);
+    }
+    else if (it_inserted.first->second != pSerializedObj && *it_inserted.first->second != *pSerializedObj)
+    {
+        LOG_ERROR_MESSAGE(ObjectTypeStr, " with name '", Name, "' is already present in the archive. All objects must use distinct names.");
+        return false;
     }
 
     return true;
@@ -339,39 +339,24 @@ Bool ArchiverImpl::AddPipelineState(IPipelineState* pPSO)
             LOG_ERROR_MESSAGE("Pipeline state with name '", Name, "' is already present in the archive. All pipelines of the same type must have unique names.");
             return false;
         }
+        m_IsEmpty.store(false, std::memory_order_relaxed);
     }
 
-    bool Res = true;
     if (IRenderPass* pRenderPass = pSerializedPSO->GetRenderPass())
-    {
-        if (!AddRenderPass(pRenderPass))
-            Res = false;
-    }
+        return AddRenderPass(pRenderPass);
 
-    return Res;
+    return true;
 }
 
 void ArchiverImpl::Reset()
 {
-    {
-        std::lock_guard<std::mutex> Guard{m_SignaturesMtx};
-        m_Signatures.clear();
-    }
-
-    {
-        std::lock_guard<std::mutex> Guard{m_RenderPassesMtx};
-        m_RenderPasses.clear();
-    }
-
-    {
-        std::lock_guard<std::mutex> Guard{m_PipelinesMtx};
-        m_Pipelines.clear();
-    }
-
-    {
-        std::lock_guard<std::mutex> Guard{m_ShadersMtx};
-        m_Shaders.clear();
-    }
+    // Block insertions until all resource maps and the empty flag have been reset.
+    std::scoped_lock Guard{m_SignaturesMtx, m_RenderPassesMtx, m_PipelinesMtx, m_ShadersMtx};
+    m_Signatures.clear();
+    m_RenderPasses.clear();
+    m_Pipelines.clear();
+    m_Shaders.clear();
+    m_IsEmpty.store(true, std::memory_order_relaxed);
 }
 
 IShader* ArchiverImpl::GetShader(const char* Name)

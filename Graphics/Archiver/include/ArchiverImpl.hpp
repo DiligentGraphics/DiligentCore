@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -28,6 +28,7 @@
 
 #include <unordered_map>
 #include <array>
+#include <atomic>
 #include <mutex>
 
 #include "Archiver.h"
@@ -90,6 +91,12 @@ public:
     /// Implementation of IArchiver::GetPipelineResourceSignature().
     virtual IPipelineResourceSignature* DILIGENT_CALL_TYPE GetPipelineResourceSignature(const char* PRSName) override final;
 
+    /// Implementation of IArchiver::IsEmpty().
+    virtual Bool DILIGENT_CALL_TYPE IsEmpty() const override final
+    {
+        return m_IsEmpty.load(std::memory_order_relaxed);
+    }
+
 private:
     bool AddRenderPass(IRenderPass* pRP);
 
@@ -102,6 +109,15 @@ private:
 
     template <typename Type>
     using NamedObjectHashMap = std::unordered_map<HashMapStringKey, RefCntAutoPtr<Type>>;
+
+    template <typename ObjectImplType, typename IfaceType>
+    bool AddObjectToArchive(IfaceType*                          pObject,
+                            const char*                         ObjectTypeStr,
+                            const INTERFACE_ID&                 SerializedObjIID,
+                            std::mutex&                         Mtx,
+                            NamedObjectHashMap<ObjectImplType>& Objects);
+
+    std::atomic<bool> m_IsEmpty{true};
 
     std::mutex                                          m_SignaturesMtx;
     NamedObjectHashMap<SerializedResourceSignatureImpl> m_Signatures;

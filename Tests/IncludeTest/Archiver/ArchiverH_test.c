@@ -28,6 +28,8 @@
 
 void TestArchiver_CInterface(IArchiver* pArchiver)
 {
+    Bool IsEmpty = IArchiver_IsEmpty(pArchiver);
+    (void)IsEmpty;
     IArchiver_SerializeToBlob(pArchiver, 0, (IDataBlob**)NULL);
     IArchiver_SerializeToStream(pArchiver, 0, (IFileStream*)NULL);
     IArchiver_AddShader(pArchiver, (IShader*)NULL);
