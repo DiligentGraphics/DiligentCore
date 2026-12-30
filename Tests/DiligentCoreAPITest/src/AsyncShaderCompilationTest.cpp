@@ -242,13 +242,14 @@ TEST(Shader, AsyncPipeline_AsyncShaders)
 }
 
 #if ARCHIVER_SUPPORTED
-// Record the task submitted by the archiver so the test can remove it before it runs.
-class ManualCompilationPool final : public ObjectBase<IThreadPool>
+// Track the task submitted by the archiver. Zero workers keep it queued for cancellation.
+class RecordingCompilationPool final : public ObjectBase<IThreadPool>
 {
 public:
     using TBase = ObjectBase<IThreadPool>;
-    explicit ManualCompilationPool(IReferenceCounters* pRefCounters) :
-        TBase{pRefCounters}
+    RecordingCompilationPool(IReferenceCounters* pRefCounters, Uint32 WorkerCount) :
+        TBase{pRefCounters},
+        m_pPool{CreateThreadPool(ThreadPoolCreateInfo{WorkerCount})}
     {}
 
     IMPLEMENT_QUERY_INTERFACE_IN_PLACE(IID_ThreadPool, TBase)
@@ -271,18 +272,18 @@ public:
     RefCntAutoPtr<IAsyncTask> pQueuedTask;
 
 private:
-    const RefCntAutoPtr<IThreadPool> m_pPool = CreateThreadPool(ThreadPoolCreateInfo{0});
+    const RefCntAutoPtr<IThreadPool> m_pPool;
 };
 
-TEST(Shader, AsyncPipeline_CancelledSerializedPipeline)
+void TestSerializedPipelineLifetime(bool Cancel)
 {
     GPUTestingEnvironment* pEnv     = GPUTestingEnvironment::GetInstance();
     IArchiverFactory*      pFactory = pEnv->GetArchiverFactory();
     if (pFactory == nullptr)
         GTEST_SKIP() << "Archiver library is not loaded";
 
-    RefCntAutoPtr<ManualCompilationPool> pPool{MakeNewRCObj<ManualCompilationPool>()()};
-    SerializationDeviceCreateInfo        DeviceCI;
+    RefCntAutoPtr<RecordingCompilationPool> pPool{MakeNewRCObj<RecordingCompilationPool>()(Cancel ? 0u : 1u)};
+    SerializationDeviceCreateInfo           DeviceCI;
     DeviceCI.pAsyncShaderCompilationThreadPool = pPool;
     RefCntAutoPtr<ISerializationDevice> pDevice;
     pFactory->CreateSerializationDevice(DeviceCI, &pDevice);
@@ -294,7 +295,7 @@ TEST(Shader, AsyncPipeline_CancelledSerializedPipeline)
         GTEST_SKIP() << "The serialization device does not support the active backend";
 
     ShaderCreateInfo ShaderCI;
-    ShaderCI.Desc           = {"Cancellation test CS", SHADER_TYPE_COMPUTE};
+    ShaderCI.Desc           = {"Serialized pipeline lifetime test CS", SHADER_TYPE_COMPUTE};
     ShaderCI.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
     ShaderCI.Source         = "[numthreads(1, 1, 1)] void main() {}";
     if (DeviceInfo.IsWebGPUDevice())
@@ -314,11 +315,24 @@ TEST(Shader, AsyncPipeline_CancelledSerializedPipeline)
     ASSERT_NE(pCS, nullptr);
 
     ComputePipelineStateCreateInfo PSOCreateInfo;
-    PSOCreateInfo.PSODesc.Name = "Cancelled serialized pipeline";
+    PSOCreateInfo.PSODesc.Name = "Serialized pipeline lifetime test";
     PSOCreateInfo.Flags        = PSO_CREATE_FLAG_ASYNCHRONOUS;
     PSOCreateInfo.pCS          = pCS;
     PipelineStateArchiveInfo ArchiveInfo;
     ArchiveInfo.DeviceFlags = Target;
+
+    if (!Cancel)
+    {
+        RefCntAutoPtr<IPipelineState> pPSO;
+        pDevice->CreateComputePipelineState(PSOCreateInfo, ArchiveInfo, &pPSO);
+        ASSERT_NE(pPSO, nullptr);
+        pPSO.Release();
+
+        ASSERT_NE(pPool->pQueuedTask, nullptr);
+        EXPECT_EQ(pPool->pQueuedTask->GetStatus(), ASYNC_TASK_STATUS_COMPLETE);
+        return;
+    }
+
     for (bool RetainTask : {true, false})
     {
         for (bool Wait : {false, true})
@@ -344,6 +358,18 @@ TEST(Shader, AsyncPipeline_CancelledSerializedPipeline)
             EXPECT_EQ(pPSO->GetStatus(!Wait), PIPELINE_STATE_STATUS_FAILED);
         }
     }
+}
+
+// The last pipeline release must wait for the worker even if nobody requested its status.
+TEST(Shader, AsyncPipeline_ReleaseSerializedPipeline)
+{
+    TestSerializedPipelineLifetime(/*Cancel = */ false);
+}
+
+// A cancelled task must report failure whether or not another owner retains the task.
+TEST(Shader, AsyncPipeline_CancelledSerializedPipeline)
+{
+    TestSerializedPipelineLifetime(/*Cancel = */ true);
 }
 #endif
 
