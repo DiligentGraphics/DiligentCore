@@ -67,7 +67,7 @@ Bool RenderStateCacheImpl::WriteToBlob(Uint32 ContentVersion, IDataBlob** ppBlob
         }
 
         RefCntAutoPtr<IDataBlob> pNewData;
-        m_pArchiver->SerializeToBlob(ContentVersion, &pNewData);
+        m_pArchiver->SerializeToBlob(ContentVersion, &pNewData, m_CI.CompressionMode);
         if (!pNewData)
         {
             LOG_ERROR_MESSAGE("Failed to serialize render state data");
