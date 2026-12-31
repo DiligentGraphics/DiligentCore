@@ -2,6 +2,8 @@
 
 ## Current progress
 
+* Updated the device object archive format to version 12. Existing version 11 archives and render state caches must be regenerated.
+* Added the `ARCHIVE_COMPRESSION_MODE` parameter to `IArchiver::SerializeToBlob()` and `IArchiver::SerializeToStream()` to control per-shader compression during export. C++ defaults to `ARCHIVE_COMPRESSION_MODE_NONE`. C callers must specify the mode explicitly (API256023)
 * Added `IArchiver::IsEmpty()`, which returns `true` if the archiver contains no resources (API256022)
 * Added `ITextureVk::GetVkImageInfo()` and `IBufferVk::GetVkBufferInfo()` to query native Vulkan resource creation parameters and memory bindings (API256021)
 * Added success results, probe mode, and path separator normalization to `IShaderSourceInputStreamFactory::CreateInputStream()` and `CreateInputStream2()` (API256020)

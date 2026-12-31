@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -73,6 +73,23 @@ struct ResourceSignatureUnpackInfo
     Uint32 SRBAllocationGranularity DEFAULT_INITIALIZER(1);
 };
 typedef struct ResourceSignatureUnpackInfo ResourceSignatureUnpackInfo;
+
+/// Compression of individual shader source or bytecode records.
+
+/// The original data is stored when compression would not reduce the record size.
+/// The dearchiver decompresses each shader on demand on the calling thread.
+DILIGENT_TYPED_ENUM(ARCHIVE_COMPRESSION_MODE, Uint8)
+{
+    /// Store shaders without compression.
+    ARCHIVE_COMPRESSION_MODE_NONE = 0,
+
+    /// Favor compression speed.
+    ARCHIVE_COMPRESSION_MODE_FAST,
+
+    /// Favor smaller archives at the cost of slower compression.
+    ARCHIVE_COMPRESSION_MODE_HIGH
+};
+
 
 /// Pipeline state archive flags
 DILIGENT_TYPED_ENUM(PSO_ARCHIVE_FLAGS, Uint32)

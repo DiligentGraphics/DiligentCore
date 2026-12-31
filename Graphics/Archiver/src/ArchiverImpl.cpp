@@ -69,7 +69,7 @@ ArchiverImpl::~ArchiverImpl()
 {
 }
 
-Bool ArchiverImpl::SerializeToBlob(Uint32 ContentVersion, IDataBlob** ppBlob)
+Bool ArchiverImpl::SerializeToBlob(Uint32 ContentVersion, IDataBlob** ppBlob, ARCHIVE_COMPRESSION_MODE CompressionMode)
 {
     DEV_CHECK_ERR(ppBlob != nullptr, "ppBlob must not be null");
     if (ppBlob == nullptr)
@@ -235,20 +235,20 @@ Bool ArchiverImpl::SerializeToBlob(Uint32 ContentVersion, IDataBlob** ppBlob)
         }
     }
 
-    Archive.Serialize(ppBlob);
+    Archive.Serialize(ppBlob, CompressionMode);
 
     return *ppBlob != nullptr;
 }
 
 
-Bool ArchiverImpl::SerializeToStream(Uint32 ContentVersion, IFileStream* pStream)
+Bool ArchiverImpl::SerializeToStream(Uint32 ContentVersion, IFileStream* pStream, ARCHIVE_COMPRESSION_MODE CompressionMode)
 {
     DEV_CHECK_ERR(pStream != nullptr, "pStream must not be null");
     if (pStream == nullptr)
         return false;
 
     RefCntAutoPtr<IDataBlob> pDataBlob;
-    if (!SerializeToBlob(ContentVersion, &pDataBlob))
+    if (!SerializeToBlob(ContentVersion, &pDataBlob, CompressionMode))
         return false;
 
     return pStream->Write(pDataBlob->GetConstDataPtr(), pDataBlob->GetSize());

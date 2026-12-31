@@ -33,6 +33,7 @@
 #include <vector>
 #include <unordered_map>
 
+#include "Dearchiver.h"
 #include "GraphicsTypes.h"
 #include "FileStream.h"
 
@@ -63,8 +64,9 @@
 // - Common data (e.g. a resource description)
 // - Device-specific data (e.g. shader indices)
 //
-// Shader data contains an array of shaders for each device type
-//
+// Shader data contains an array of shaders for each device type. Each entry
+// stores the original payload size (zero for uncompressed data), followed by
+// the serialized ShaderCreateInfo. Only the source or bytecode may be compressed.
 //
 // For pipelines, device-specific data is the array of shader indices in the
 // archive's shader array, e.g.:
@@ -78,8 +80,6 @@
 
 namespace Diligent
 {
-
-struct ShaderCreateInfo;
 
 /// Device object archive object.
 class DeviceObjectArchive
@@ -130,7 +130,7 @@ public:
     };
 
     static constexpr Uint32 HeaderMagicNumber = 0xDE00000A;
-    static constexpr Uint32 ArchiveVersion    = 11;
+    static constexpr Uint32 ArchiveVersion    = 12;
 
     struct ArchiveHeader
     {
@@ -141,6 +141,33 @@ public:
         Uint32      APIVersion     = DILIGENT_API_VERSION;
         Uint32      ContentVersion = 0;
         const char* GitHash        = nullptr;
+    };
+
+    struct ShaderData
+    {
+        SerializedData Data;
+        Uint32         UncompressedSize = 0;
+
+        ShaderData() noexcept = default;
+
+        explicit ShaderData(SerializedData&& _Data, Uint32 _UncompressedSize = 0) noexcept :
+            Data{std::move(_Data)},
+            UncompressedSize{_UncompressedSize}
+        {}
+
+        ShaderData(void* pData, size_t Size) noexcept :
+            Data{pData, Size}
+        {}
+
+        ShaderData MakeCopy(IMemoryAllocator& Allocator) const
+        {
+            return ShaderData{Data.MakeCopy(Allocator), UncompressedSize};
+        }
+
+        bool operator==(const ShaderData& Other) const noexcept
+        {
+            return UncompressedSize == Other.UncompressedSize && Data == Other.Data;
+        }
     };
 
     struct ResourceData
@@ -245,8 +272,8 @@ public:
     void Merge(const DeviceObjectArchive& Src) noexcept(false);
 
     bool Deserialize(const CreateInfo& CI) noexcept;
-    void Serialize(IFileStream* pStream) const;
-    void Serialize(IDataBlob** ppDataBlob) const;
+    void Serialize(IFileStream* pStream, ARCHIVE_COMPRESSION_MODE CompressionMode = ARCHIVE_COMPRESSION_MODE_NONE) const;
+    void Serialize(IDataBlob** ppDataBlob, ARCHIVE_COMPRESSION_MODE CompressionMode = ARCHIVE_COMPRESSION_MODE_NONE) const;
 
     std::string ToString() const;
 
@@ -287,8 +314,8 @@ public:
         return m_DeviceShaders[static_cast<size_t>(Type)];
     }
 
-    // The returned shader data references the archive's storage.
-    bool GetShaderCreateInfo(DeviceType Type, size_t Idx, ShaderCreateInfo& CI) const;
+    // CI references the archive and, for compressed shaders, the caller's reusable buffer.
+    bool GetShaderCreateInfo(DeviceType Type, size_t Idx, ShaderCreateInfo& CI, SerializedData& DecompressionBuffer) const;
 
     const auto& GetNamedResources() const
     {
@@ -302,7 +329,7 @@ private:
     std::unordered_map<NamedResourceKey, ResourceData, NamedResourceKey::Hasher> m_NamedResources;
 
     // Shaders
-    std::array<std::vector<SerializedData>, static_cast<size_t>(DeviceType::Count)> m_DeviceShaders;
+    std::array<std::vector<ShaderData>, static_cast<size_t>(DeviceType::Count)> m_DeviceShaders;
 
     // Strong reference to the original data blob.
     // Resources will not make copies and reference this data.

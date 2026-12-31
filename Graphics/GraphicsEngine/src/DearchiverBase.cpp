@@ -431,6 +431,7 @@ bool DearchiverBase::UnpackPSOShaders(ArchiveData&             Archive,
 
     ShaderCacheData& ShaderCache = Archive.CachedShaders[static_cast<size_t>(DevType)];
 
+    SerializedData DecompressionBuffer;
     PSO.Shaders.resize(ShaderIndices.Count);
     for (Uint32 i = 0; i < ShaderIndices.Count; ++i)
     {
@@ -451,7 +452,7 @@ bool DearchiverBase::UnpackPSOShaders(ArchiveData&             Archive,
 
         {
             ShaderCreateInfo ShaderCI;
-            if (!pObjArchive->GetShaderCreateInfo(DevType, Idx, ShaderCI))
+            if (!pObjArchive->GetShaderCreateInfo(DevType, Idx, ShaderCI, DecompressionBuffer))
                 return false;
 
             if ((PSO.InternalCI.Flags & PSO_CREATE_INTERNAL_FLAG_NO_SHADER_REFLECTION) != 0)
@@ -772,7 +773,8 @@ void DearchiverBase::UnpackShader(const ShaderUnpackInfo& UnpackInfo,
     }
 
     ShaderCreateInfo ShaderCI;
-    if (!pObjArchive->GetShaderCreateInfo(DevType, Idx, ShaderCI))
+    SerializedData   DecompressionBuffer;
+    if (!pObjArchive->GetShaderCreateInfo(DevType, Idx, ShaderCI, DecompressionBuffer))
         return;
 
     if (!ModifyShaderDesc(ShaderCI.Desc, UnpackInfo))

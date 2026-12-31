@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2022 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -30,8 +30,8 @@ void TestArchiver_CInterface(IArchiver* pArchiver)
 {
     Bool IsEmpty = IArchiver_IsEmpty(pArchiver);
     (void)IsEmpty;
-    IArchiver_SerializeToBlob(pArchiver, 0, (IDataBlob**)NULL);
-    IArchiver_SerializeToStream(pArchiver, 0, (IFileStream*)NULL);
+    IArchiver_SerializeToBlob(pArchiver, 0, (IDataBlob**)NULL, ARCHIVE_COMPRESSION_MODE_FAST);
+    IArchiver_SerializeToStream(pArchiver, 0, (IFileStream*)NULL, ARCHIVE_COMPRESSION_MODE_HIGH);
     IArchiver_AddShader(pArchiver, (IShader*)NULL);
     IArchiver_AddPipelineState(pArchiver, (IPipelineState*)NULL);
     IArchiver_AddPipelineResourceSignature(pArchiver, (IPipelineResourceSignature*)NULL);
