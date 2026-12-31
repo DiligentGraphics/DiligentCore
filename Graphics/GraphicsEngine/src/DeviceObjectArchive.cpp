@@ -363,6 +363,22 @@ const SerializedData& DeviceObjectArchive::GetDeviceSpecificData(ResourceType Ty
     return it->second.DeviceSpecific[static_cast<size_t>(DevType)];
 }
 
+bool DeviceObjectArchive::GetShaderCreateInfo(DeviceType Type, size_t Idx, ShaderCreateInfo& CI) const
+{
+    const auto& Shaders = m_DeviceShaders[static_cast<size_t>(Type)];
+    if (Idx >= Shaders.size() || !Shaders[Idx])
+        return false;
+
+    Serializer<SerializerMode::Read> Ser{Shaders[Idx]};
+    if (!ShaderSerializer<SerializerMode::Read>::SerializeCI(Ser, CI))
+    {
+        LOG_ERROR_MESSAGE("Failed to deserialize shader create info. Archive file may be corrupted or invalid.");
+        return false;
+    }
+    VERIFY_EXPR(Ser.IsEnded());
+    return true;
+}
+
 std::string DeviceObjectArchive::ToString() const
 {
     std::stringstream Output;

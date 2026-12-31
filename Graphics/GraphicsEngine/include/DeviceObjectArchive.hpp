@@ -79,6 +79,8 @@
 namespace Diligent
 {
 
+struct ShaderCreateInfo;
+
 /// Device object archive object.
 class DeviceObjectArchive
 {
@@ -285,15 +287,8 @@ public:
         return m_DeviceShaders[static_cast<size_t>(Type)];
     }
 
-    const SerializedData& GetSerializedShader(DeviceType Type, size_t Idx) const noexcept
-    {
-        const auto& DeviceShaders = m_DeviceShaders[static_cast<size_t>(Type)];
-        if (Idx < DeviceShaders.size())
-            return DeviceShaders[Idx];
-
-        static const SerializedData NullData;
-        return NullData;
-    }
+    // The returned shader data references the archive's storage.
+    bool GetShaderCreateInfo(DeviceType Type, size_t Idx, ShaderCreateInfo& CI) const;
 
     const auto& GetNamedResources() const
     {
