@@ -468,43 +468,6 @@ bool PSOSerializer<Mode>::SerializeAuxData(Serializer<Mode>&                Ser,
 }
 
 template <SerializerMode Mode>
-bool ShaderSerializer<Mode>::SerializeBytecodeOrSource(Serializer<Mode>&            Ser,
-                                                       ConstQual<ShaderCreateInfo>& CI)
-{
-    VERIFY(CI.Source == nullptr || CI.ByteCode == nullptr, "Only one of Source or Bytecode can be non-null");
-    const Uint8 UseBytecode = CI.ByteCode != nullptr ? 1 : 0;
-
-    if (!Ser(UseBytecode))
-        return false;
-
-    if (UseBytecode)
-        return Ser.SerializeBytes(CI.ByteCode, CI.ByteCodeSize);
-    else
-        return Ser.SerializeBytes(CI.Source, CI.SourceLength);
-}
-
-template <>
-bool ShaderSerializer<SerializerMode::Read>::SerializeBytecodeOrSource(Serializer<SerializerMode::Read>& Ser,
-                                                                       ConstQual<ShaderCreateInfo>&      CI)
-{
-    Uint8 UseBytecode = 0;
-    Ser(UseBytecode);
-    if (UseBytecode)
-    {
-        return Ser.SerializeBytes(CI.ByteCode, CI.ByteCodeSize);
-    }
-    else
-    {
-        const void* pSource = nullptr;
-        if (!Ser.SerializeBytes(pSource, CI.SourceLength))
-            return false;
-
-        CI.Source = reinterpret_cast<const char*>(pSource);
-        return true;
-    }
-}
-
-template <SerializerMode Mode>
 bool ShaderSerializer<Mode>::SerializeCI(Serializer<Mode>&            Ser,
                                          ConstQual<ShaderCreateInfo>& CI)
 {
@@ -526,7 +489,29 @@ bool ShaderSerializer<Mode>::SerializeCI(Serializer<Mode>&            Ser,
              CI.WebGPUEmulatedArrayIndexSuffix))
         return false;
 
-    return SerializeBytecodeOrSource(Ser, CI);
+    Uint8 UseBytecode = 0;
+    if constexpr (Mode != SerializerMode::Read)
+    {
+        VERIFY(CI.Source == nullptr || CI.ByteCode == nullptr, "Only one of Source or Bytecode can be non-null");
+        UseBytecode = CI.ByteCode != nullptr ? 1 : 0;
+    }
+
+    if (!Ser(UseBytecode))
+        return false;
+
+    if (UseBytecode)
+        return Ser.SerializeBytes(CI.ByteCode, CI.ByteCodeSize);
+
+    // In read mode, SerializeBytes returns a view into the archive through a const void*&.
+    const void* pSource = CI.Source;
+    if (!Ser.SerializeBytes(pSource, CI.SourceLength))
+        return false;
+
+    if constexpr (Mode == SerializerMode::Read)
+    {
+        CI.Source = static_cast<const char*>(pSource);
+    }
+    return true;
 
     ASSERT_SIZEOF64(ShaderCreateInfo, 152, "Did you add a new member to ShaderCreateInfo? Please add serialization here.");
 }

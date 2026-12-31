@@ -777,6 +777,17 @@ TEST(PSOSerializerTest, SerializeRenderPassDesc)
     } while (!Val.IsComplete());
 }
 
+SerializedData SerializeTestShader(const ShaderCreateInfo& CI)
+{
+    Serializer<SerializerMode::Measure> Measurer;
+    EXPECT_TRUE(ShaderSerializer<SerializerMode::Measure>::SerializeCI(Measurer, CI));
+    SerializedData                    Data = Measurer.AllocateData(GetRawAllocator());
+    Serializer<SerializerMode::Write> Writer{Data};
+    EXPECT_TRUE(ShaderSerializer<SerializerMode::Write>::SerializeCI(Writer, CI));
+    EXPECT_TRUE(Writer.IsEnded());
+    return Data;
+}
+
 void SerializeShaderCreateInfo(bool UseBytecode)
 {
     ShaderCreateInfo RefCI;
@@ -811,22 +822,12 @@ void SerializeShaderCreateInfo(bool UseBytecode)
         RefCI.SourceLength = RefSourceLen;
     }
 
-    SerializedData Data;
-    {
-        Serializer<SerializerMode::Measure> Ser;
-        EXPECT_TRUE(ShaderSerializer<SerializerMode::Measure>::SerializeCI(Ser, RefCI));
-        Data = Ser.AllocateData(GetRawAllocator());
-    }
-
-    {
-        Serializer<SerializerMode::Write> Ser{Data};
-        EXPECT_TRUE(ShaderSerializer<SerializerMode::Write>::SerializeCI(Ser, RefCI));
-    }
-
+    SerializedData   Data = SerializeTestShader(RefCI);
     ShaderCreateInfo CI;
     {
         Serializer<SerializerMode::Read> Ser{Data};
-        EXPECT_TRUE(ShaderSerializer<SerializerMode::Read>::SerializeCI(Ser, CI));
+        ASSERT_TRUE(ShaderSerializer<SerializerMode::Read>::SerializeCI(Ser, CI));
+        EXPECT_TRUE(Ser.IsEnded());
     }
 
     // clang-format off
@@ -858,11 +859,13 @@ void SerializeShaderCreateInfo(bool UseBytecode)
     }
 }
 
+// Verify that an odd-sized bytecode payload retains its exact size and contents.
 TEST(PSOSerializerTest, SerializeShaderCI_Bytecode)
 {
     SerializeShaderCreateInfo(true);
 }
 
+// Verify that the source round trip preserves the explicit length, including the null terminator.
 TEST(PSOSerializerTest, SerializeShaderCI_Source)
 {
     SerializeShaderCreateInfo(false);
