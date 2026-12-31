@@ -225,8 +225,8 @@ void CreateBytecodeCache(const BytecodeCacheCreateInfo& CreateInfo,
 
 extern "C"
 {
-    void CreateBytecodeCache(const Diligent::BytecodeCacheCreateInfo& CreateInfo,
-                             Diligent::IBytecodeCache**               ppCache)
+    void Diligent_CreateBytecodeCache(const Diligent::BytecodeCacheCreateInfo& CreateInfo,
+                                      Diligent::IBytecodeCache**               ppCache)
     {
         Diligent::CreateBytecodeCache(CreateInfo, ppCache);
     }

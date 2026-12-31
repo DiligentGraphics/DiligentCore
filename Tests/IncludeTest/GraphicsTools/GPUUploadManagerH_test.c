@@ -26,7 +26,7 @@
 
 #include "DiligentCore/Graphics/GraphicsTools/interface/GPUUploadManager.h"
 
-void TestRenderStateCacheCInterface()
+void TestGPUUploadManagerCInterface()
 {
     const INTERFACE_ID* pIID = &IID_GPUUploadManager;
     (void)pIID;

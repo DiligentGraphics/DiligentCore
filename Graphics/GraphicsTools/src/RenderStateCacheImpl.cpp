@@ -1050,8 +1050,8 @@ std::string GetRenderStateCacheFilePath(const char* CacheLocation, const char* A
 
 extern "C"
 {
-    void CreateRenderStateCache(const Diligent::RenderStateCacheCreateInfo& CreateInfo,
-                                Diligent::IRenderStateCache**               ppCache)
+    void Diligent_CreateRenderStateCache(const Diligent::RenderStateCacheCreateInfo& CreateInfo,
+                                         Diligent::IRenderStateCache**               ppCache)
     {
         Diligent::CreateRenderStateCache(CreateInfo, ppCache);
     }
