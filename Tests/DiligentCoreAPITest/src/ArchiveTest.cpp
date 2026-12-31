@@ -2925,11 +2925,17 @@ TEST(ArchiveTest, MergeArchives)
     }
 
     {
-        // Duplicate resources should be silently ignored
-        RefCntAutoPtr<IDataBlob> pArchive2;
+        // Compare against the same archive reserialized alone since resource order can affect padding.
         const IDataBlob*         ppArchives[] = {pArchive, pPRSArchive1, pPRSArchive2, pShaderArchive1, pShaderArchive2, pGraphicsArchive};
-        pArchiverFactory->MergeArchives(ppArchives, _countof(ppArchives), &pArchive2);
-        EXPECT_NE(pArchive2, nullptr);
+        RefCntAutoPtr<IDataBlob> pSingle;
+        ASSERT_TRUE(pArchiverFactory->MergeArchives(ppArchives, 1, &pSingle));
+        ASSERT_NE(pSingle, nullptr);
+
+        // Merging the original inputs again must not append unreachable shader records.
+        RefCntAutoPtr<IDataBlob> pArchive2;
+        ASSERT_TRUE(pArchiverFactory->MergeArchives(ppArchives, _countof(ppArchives), &pArchive2));
+        ASSERT_NE(pArchive2, nullptr);
+        EXPECT_EQ(pArchive2->GetSize(), pSingle->GetSize());
     }
 
     pPRSArchive1.Release();

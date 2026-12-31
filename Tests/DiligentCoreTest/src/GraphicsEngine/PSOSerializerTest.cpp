@@ -961,6 +961,77 @@ TEST(PSOSerializerTest, CompressedShaders)
     }
 }
 
+// The new pipeline shares its vertex shader with a skipped pipeline and its pixel
+// shader with a new standalone shader. Only the incoming copy of the old pixel
+// shader is unreachable.
+TEST(PSOSerializerTest, MergeOverlappingArchives)
+{
+    using ResourceType    = DeviceObjectArchive::ResourceType;
+    using IndexArray      = DeviceObjectArchive::ShaderIndexArray;
+    constexpr auto Dev    = DeviceObjectArchive::DeviceType::WebGPU;
+    constexpr auto DevIdx = static_cast<size_t>(Dev);
+
+    DeviceObjectArchive Src;
+
+    auto AddShader = [&](const char* Name, SHADER_TYPE Type) {
+        const std::string Source(1024, Name[0]);
+        ShaderCreateInfo  CI;
+        CI.Desc         = {Name, Type};
+        CI.Source       = Source.data();
+        CI.SourceLength = Source.size();
+        Src.GetDeviceShaders(Dev).emplace_back(SerializeTestShader(CI));
+    };
+
+    auto AddPipeline = [&](const char* Name, Uint32 PSIndex) {
+        const Uint32                        Indices[] = {0, PSIndex};
+        const IndexArray                    PSOShaders{Indices, 2};
+        SerializedData&                     Data = Src.GetResourceData(ResourceType::GraphicsPipeline, Name).DeviceSpecific[DevIdx];
+        Serializer<SerializerMode::Measure> Measurer;
+        ASSERT_TRUE(PSOSerializer<SerializerMode::Measure>::SerializeShaderIndices(Measurer, PSOShaders, nullptr));
+        Data = Measurer.AllocateData(GetRawAllocator());
+        Serializer<SerializerMode::Write> Writer{Data};
+        ASSERT_TRUE(PSOSerializer<SerializerMode::Write>::SerializeShaderIndices(Writer, PSOShaders, nullptr));
+    };
+
+    AddShader("VS", SHADER_TYPE_VERTEX);
+    AddShader("Old PS", SHADER_TYPE_PIXEL);
+    AddPipeline("Old PSO", 1);
+    RefCntAutoPtr<IDataBlob> pBase;
+    Src.Serialize(&pBase, ARCHIVE_COMPRESSION_MODE_FAST);
+    ASSERT_NE(pBase, nullptr);
+    DeviceObjectArchive Dst{DeviceObjectArchive::CreateInfo{pBase}};
+
+    AddShader("New PS", SHADER_TYPE_PIXEL);
+    AddPipeline("New PSO", 2);
+    Uint32          NewPS     = 2;
+    SerializedData& NewPSData = Src.GetResourceData(ResourceType::StandaloneShader, "New PS").DeviceSpecific[DevIdx];
+    NewPSData                 = SerializedData{&NewPS, sizeof(NewPS)};
+
+    RefCntAutoPtr<IDataBlob> pExtended;
+    Src.Serialize(&pExtended, ARCHIVE_COMPRESSION_MODE_HIGH);
+    ASSERT_NE(pExtended, nullptr);
+    DeviceObjectArchive Extended{DeviceObjectArchive::CreateInfo{pExtended}};
+    Dst.Merge(Extended);
+
+    const auto& Merged = Dst.GetDeviceShaders(Dev);
+    ASSERT_EQ(Merged.size(), 4u);
+    EXPECT_EQ(Merged[2], Extended.GetDeviceShaders(Dev)[0]);
+    EXPECT_EQ(Merged[3], Extended.GetDeviceShaders(Dev)[2]);
+
+    DynamicLinearAllocator           Allocator{GetRawAllocator()};
+    IndexArray                       Indices;
+    Serializer<SerializerMode::Read> Reader{Dst.GetDeviceSpecificData(ResourceType::GraphicsPipeline, "New PSO", Dev)};
+    ASSERT_TRUE(PSOSerializer<SerializerMode::Read>::SerializeShaderIndices(Reader, Indices, &Allocator));
+    ASSERT_EQ(Indices.Count, 2u);
+    EXPECT_EQ(Indices.pIndices[0], 2u);
+    EXPECT_EQ(Indices.pIndices[1], 3u);
+
+    Uint32                           PSIndex = 0;
+    Serializer<SerializerMode::Read> ShaderReader{Dst.GetDeviceSpecificData(ResourceType::StandaloneShader, "New PS", Dev)};
+    ASSERT_TRUE(ShaderReader(PSIndex));
+    EXPECT_EQ(PSIndex, Indices.pIndices[1]);
+}
+
 // Reject archives from the previous format even when no shaders are compressed.
 TEST(PSOSerializerTest, RejectPreviousArchiveVersion)
 {

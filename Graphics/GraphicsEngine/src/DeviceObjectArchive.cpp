@@ -688,112 +688,152 @@ void DeviceObjectArchive::AppendDeviceData(const DeviceObjectArchive& Src, Devic
     }
 }
 
+namespace
+{
+
+struct ShaderReferences
+{
+    SerializedData&                       DeviceData;
+    DeviceObjectArchive::ShaderIndexArray Indices;
+    bool                                  IsStandalone;
+};
+using DeviceShaderReferences = std::array<std::vector<ShaderReferences>, static_cast<size_t>(DeviceObjectArchive::DeviceType::Count)>;
+
+void CollectShaderReferences(DeviceObjectArchive::ResourceType  Type,
+                             DeviceObjectArchive::ResourceData& Resource,
+                             DeviceShaderReferences&            References,
+                             DynamicLinearAllocator&            Allocator)
+{
+    using ResourceType = DeviceObjectArchive::ResourceType;
+    static_assert(static_cast<size_t>(ResourceType::Count) == 8, "Did you add a new resource type? You may need to handle it here.");
+
+    const bool IsStandalone = Type == ResourceType::StandaloneShader;
+    const bool IsPipeline =
+        (Type == ResourceType::GraphicsPipeline ||
+         Type == ResourceType::ComputePipeline ||
+         Type == ResourceType::RayTracingPipeline ||
+         Type == ResourceType::TilePipeline);
+    if (!IsStandalone && !IsPipeline)
+        return;
+
+    for (size_t i = 0; i < References.size(); ++i)
+    {
+        SerializedData& DeviceData = Resource.DeviceSpecific[i];
+        if (!DeviceData)
+            continue;
+
+        DeviceObjectArchive::ShaderIndexArray Indices;
+        Serializer<SerializerMode::Read>      Reader{DeviceData};
+        if (IsStandalone)
+        {
+            Uint32* pIndex = Allocator.Construct<Uint32>();
+            if (!Reader(*pIndex))
+                LOG_ERROR_AND_THROW("Failed to deserialize standalone shader index. Archive file may be corrupted or invalid.");
+            Indices = {pIndex, 1};
+        }
+        else if (!PSOSerializer<SerializerMode::Read>::SerializeShaderIndices(Reader, Indices, &Allocator))
+        {
+            LOG_ERROR_AND_THROW("Failed to deserialize PSO shader indices. Archive file may be corrupted or invalid.");
+        }
+        VERIFY_EXPR(Reader.IsEnded());
+        if (Indices.Count != 0)
+            References[i].push_back({DeviceData, Indices, IsStandalone});
+    }
+}
+
+std::vector<Uint32> CopyReferencedShaders(const std::vector<ShaderReferences>&                References,
+                                          const std::vector<DeviceObjectArchive::ShaderData>& SrcShaders,
+                                          std::vector<DeviceObjectArchive::ShaderData>&       DstShaders)
+{
+    constexpr Uint32    Unused     = ~0u;
+    constexpr Uint32    Referenced = 0;
+    std::vector<Uint32> IndexMap(SrcShaders.size(), Unused);
+    for (const ShaderReferences& Ref : References)
+    {
+        for (Uint32 j = 0; j < Ref.Indices.Count; ++j)
+        {
+            const Uint32 Idx = Ref.Indices.pIndices[j];
+            if (Idx >= SrcShaders.size())
+                LOG_ERROR_AND_THROW("Shader index is out of range. Archive file may be corrupted or invalid.");
+            IndexMap[Idx] = Referenced;
+        }
+    }
+
+    // Keep source order so that merging into an empty archive preserves the
+    // indices used to compare duplicate resources.
+    IMemoryAllocator& Allocator = GetRawAllocator();
+    DstShaders.reserve(DstShaders.size() + std::count(IndexMap.begin(), IndexMap.end(), Referenced));
+    for (size_t i = 0; i < SrcShaders.size(); ++i)
+    {
+        if (IndexMap[i] == Unused)
+            continue;
+
+        IndexMap[i] = StaticCast<Uint32>(DstShaders.size());
+        DstShaders.emplace_back(SrcShaders[i].MakeCopy(Allocator));
+    }
+    return IndexMap;
+}
+
+void RemapShaderIndices(const std::vector<ShaderReferences>& References,
+                        const std::vector<Uint32>&           IndexMap)
+{
+    std::vector<Uint32> NewIndices;
+    for (const ShaderReferences& Ref : References)
+    {
+        Serializer<SerializerMode::Write> Writer{Ref.DeviceData};
+        if (Ref.IsStandalone)
+        {
+            Writer(IndexMap[Ref.Indices.pIndices[0]]);
+        }
+        else
+        {
+            NewIndices.resize(Ref.Indices.Count);
+            for (Uint32 j = 0; j < Ref.Indices.Count; ++j)
+                NewIndices[j] = IndexMap[Ref.Indices.pIndices[j]];
+
+            PSOSerializer<SerializerMode::Write>::SerializeShaderIndices(Writer, {NewIndices.data(), Ref.Indices.Count}, nullptr);
+        }
+        VERIFY_EXPR(Writer.IsEnded());
+    }
+}
+
+} // namespace
+
 void DeviceObjectArchive::Merge(const DeviceObjectArchive& Src) noexcept(false)
 {
     if (m_ContentVersion != Src.m_ContentVersion)
         LOG_WARNING_MESSAGE("Merging archives with different content versions (", m_ContentVersion, " and ", Src.m_ContentVersion, ").");
 
-    static_assert(static_cast<size_t>(ResourceType::Count) == 8, "Did you add a new resource type? You may need to handle it here.");
-
     IMemoryAllocator&      Allocator = GetRawAllocator();
-    DynamicLinearAllocator DynAllocator{Allocator, 512};
+    DynamicLinearAllocator DynAllocator{Allocator};
+    DeviceShaderReferences References;
 
-    // Copy shaders
-    std::array<Uint32, static_cast<size_t>(DeviceType::Count)> ShaderBaseIndices{};
-    for (size_t i = 0; i < m_DeviceShaders.size(); ++i)
-    {
-        const auto& SrcShaders = Src.m_DeviceShaders[i];
-        auto&       DstShaders = m_DeviceShaders[i];
-        ShaderBaseIndices[i]   = static_cast<Uint32>(DstShaders.size());
-        if (SrcShaders.empty())
-            continue;
-        DstShaders.reserve(DstShaders.size() + SrcShaders.size());
-        for (const ShaderData& SrcShader : SrcShaders)
-        {
-            DstShaders.emplace_back(SrcShader.MakeCopy(Allocator));
-        }
-    }
-
-    // Copy named resources
-    for (auto& src_res_it : Src.m_NamedResources)
+    for (const auto& src_res_it : Src.m_NamedResources)
     {
         const ResourceType ResType = src_res_it.first.GetType();
         const char*        ResName = src_res_it.first.GetName();
 
-        auto it_inserted = m_NamedResources.emplace(NamedResourceKey{ResType, ResName, /*CopyName = */ true}, src_res_it.second.MakeCopy(Allocator));
+        auto it_inserted = m_NamedResources.try_emplace(NamedResourceKey{ResType, ResName, /*CopyName = */ true});
         if (!it_inserted.second)
         {
-            // Silently skip duplicate resources
             if (it_inserted.first->second != src_res_it.second)
                 LOG_WARNING_MESSAGE("Failed to copy resource '", ResName, "': resource with the same name already exists.");
 
             continue;
         }
 
-        const auto IsStandaloneShader = (ResType == ResourceType::StandaloneShader);
-        const bool IsPipeline =
-            (ResType == ResourceType::GraphicsPipeline ||
-             ResType == ResourceType::ComputePipeline ||
-             ResType == ResourceType::RayTracingPipeline ||
-             ResType == ResourceType::TilePipeline);
+        ResourceData& DstResource = it_inserted.first->second;
+        DstResource               = src_res_it.second.MakeCopy(Allocator);
+        CollectShaderReferences(ResType, DstResource, References, DynAllocator);
+    }
 
-        // Update shader indices
-        if (IsStandaloneShader || IsPipeline)
-        {
-            for (size_t i = 0; i < static_cast<size_t>(DeviceType::Count); ++i)
-            {
-                const Uint32 BaseIdx = ShaderBaseIndices[i];
+    for (size_t i = 0; i < References.size(); ++i)
+    {
+        if (References[i].empty())
+            continue;
 
-                SerializedData& DeviceData = it_inserted.first->second.DeviceSpecific[i];
-                if (!DeviceData)
-                    continue;
-
-                if (IsStandaloneShader)
-                {
-                    // For shaders, device-specific data is the serialized shader bytecode index
-                    Uint32 ShaderIndex = 0;
-                    {
-                        Serializer<SerializerMode::Read> Ser{DeviceData};
-                        if (!Ser(ShaderIndex))
-                            LOG_ERROR_AND_THROW("Failed to deserialize standalone shader index. Archive file may be corrupted or invalid.");
-                        VERIFY(Ser.IsEnded(), "No other data besides the shader index is expected");
-                    }
-
-                    ShaderIndex += BaseIdx;
-
-                    {
-                        Serializer<SerializerMode::Write> Ser{DeviceData};
-                        Ser(ShaderIndex);
-                        VERIFY_EXPR(Ser.IsEnded());
-                    }
-                }
-                else if (IsPipeline)
-                {
-                    // For pipelines, device-specific data is the shader index array
-                    ShaderIndexArray ShaderIndices;
-                    {
-                        Serializer<SerializerMode::Read> Ser{DeviceData};
-                        if (!PSOSerializer<SerializerMode::Read>::SerializeShaderIndices(Ser, ShaderIndices, &DynAllocator))
-                            LOG_ERROR_AND_THROW("Failed to deserialize PSO shader indices. Archive file may be corrupted or invalid.");
-                        VERIFY(Ser.IsEnded(), "No other data besides shader indices is expected");
-                    }
-
-                    std::vector<Uint32> NewIndices{ShaderIndices.pIndices, ShaderIndices.pIndices + ShaderIndices.Count};
-                    for (Uint32& Idx : NewIndices)
-                        Idx += BaseIdx;
-
-                    {
-                        Serializer<SerializerMode::Write> Ser{DeviceData};
-                        PSOSerializer<SerializerMode::Write>::SerializeShaderIndices(Ser, ShaderIndexArray{NewIndices.data(), ShaderIndices.Count}, nullptr);
-                        VERIFY_EXPR(Ser.IsEnded());
-                    }
-                }
-                else
-                {
-                    UNEXPECTED("Unexpected resource type");
-                }
-            }
-        }
+        const auto IndexMap = CopyReferencedShaders(References[i], Src.m_DeviceShaders[i], m_DeviceShaders[i]);
+        RemapShaderIndices(References[i], IndexMap);
     }
 }
 
