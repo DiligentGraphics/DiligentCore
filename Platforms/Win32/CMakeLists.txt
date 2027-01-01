@@ -10,13 +10,19 @@ set(INTERFACE
     interface/Win32NativeWindow.h
 )
 
+set(INCLUDE
+    include/Win32PathHelper.hpp
+)
+
 set(SOURCE
     src/Win32Debug.cpp
+    src/Win32DirectoryIterator.cpp
+    src/Win32FileDialog.cpp
     src/Win32FileSystem.cpp
     src/Win32PlatformMisc.cpp
 )
 
-add_library(Diligent-Win32Platform ${SOURCE} ${INTERFACE} ${PLATFORM_INTERFACE_HEADERS})
+add_library(Diligent-Win32Platform ${SOURCE} ${INCLUDE} ${INTERFACE} ${PLATFORM_INTERFACE_HEADERS})
 set_common_target_properties(Diligent-Win32Platform)
 
 target_include_directories(Diligent-Win32Platform
@@ -31,9 +37,12 @@ PUBLIC
 PRIVATE
     Diligent-BuildSettings
     Shlwapi.lib
+    ole32
+    uuid
 )
 
 source_group("src" FILES ${SOURCE})
+source_group("include" FILES ${INCLUDE})
 source_group("interface\\win32" FILES ${INTERFACE})
 source_group("interface\\common" FILES ${PLATFORM_INTERFACE_HEADERS})
 

@@ -26,10 +26,14 @@ set(SOURCE
     src/AppleFileSystem.mm
     src/ApplePlatformMisc.cpp
     ../Linux/src/LinuxFileSystem.cpp
+    ../Linux/src/LinuxDirectoryIterator.cpp
 )
 
 if(PLATFORM_MACOS)
-	list(APPEND SOURCE src/MacOSNativeWindow.mm)
+    list(APPEND SOURCE
+        src/MacOSNativeWindow.mm
+        src/AppleFileDialog.mm
+    )
 endif()
 
 add_library(Diligent-ApplePlatform ${SOURCE} ${INTERFACE} ${PLATFORM_INTERFACE_HEADERS})

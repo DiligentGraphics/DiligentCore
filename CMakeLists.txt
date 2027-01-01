@@ -392,6 +392,12 @@ if (PLATFORM_WEB)
         "-pthread"
         "-mbulk-memory"
     )
+
+    set(DILIGENT_WASM_EXCEPTION_OPTIONS -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=0)
+    target_compile_options(Diligent-PublicBuildSettings INTERFACE
+        "$<$<COMPILE_LANGUAGE:CXX>:${DILIGENT_WASM_EXCEPTION_OPTIONS}>"
+    )
+    target_link_options(Diligent-PublicBuildSettings INTERFACE ${DILIGENT_WASM_EXCEPTION_OPTIONS})
 endif()
 
 target_link_libraries(Diligent-BuildSettings INTERFACE Diligent-PublicBuildSettings)

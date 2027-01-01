@@ -26,8 +26,9 @@
  */
 
 #include "Win32FileSystem.hpp"
+
+#include "DebugUtilities.hpp"
 #include "Errors.hpp"
-#include "../../Common/interface/StringTools.hpp"
 #include "../../Basic/include/SearchRecursive.inl"
 
 // We can't use namespace Diligent before #including <Windows.h> because Diligent::INTERFACE_ID will conflict with windows InterfaceID
@@ -41,16 +42,16 @@ namespace Diligent
 
 static bool CreateDirectoryImpl(const Diligent::Char* strPath);
 
-bool WindowsFileSystem::CreateDirectory(const Diligent::Char* strPath)
+bool WindowsFileSystem::CreateDirectory(const FileSystemLocation& Location)
 {
-    return CreateDirectoryImpl(strPath);
+    return CreateDirectoryImpl(Location.GetPath());
 }
 
 static void DeleteFileImpl(const Diligent::Char* strPath);
 
-void WindowsFileSystem::DeleteFile(const Diligent::Char* strPath)
+void WindowsFileSystem::DeleteFile(const FileSystemLocation& Location)
 {
-    DeleteFileImpl(strPath);
+    DeleteFileImpl(Location.GetPath());
 }
 
 static std::string GetCurrentDirectoryImpl();
@@ -73,157 +74,10 @@ std::string WindowsFileSystem::GetLocalAppDataDirectory(const char* AppName, boo
 #include <Shlwapi.h>
 #pragma comment(lib, "Shlwapi.lib")
 #include <shlobj.h>
-
-#if !(defined(__MINGW64__) || defined(__MINGW32__))
-#    include <atlbase.h>
-#endif
+#include "../include/Win32PathHelper.hpp"
 
 namespace Diligent
 {
-
-class WindowsPathHelper
-{
-public:
-    explicit WindowsPathHelper(const char* Path)
-    {
-        // NOTE: the MAX_PATH limitation apparently applies to the total path length.
-        //       For a relative path, it also counts the implicit current directory part.
-        //       As there is no reliable way to check if we will exceed the limit,
-        //       always use the long path method.
-
-        if (!WindowsFileSystem::IsPathAbsolute(Path))
-        {
-            m_Path = GetCurrentDirectory_();
-            m_Path.push_back(WindowsFileSystem::SlashSymbol);
-        }
-        m_Path += Path;
-        m_Path = WindowsFileSystem::SimplifyPath(m_Path.c_str());
-
-        m_LongPathW = WidenString(m_Path);
-
-        constexpr auto* LongPathPrefix = LR"(\\?\)";
-        if (m_LongPathW.compare(0, 4, LongPathPrefix) != 0)
-            m_LongPathW.insert(0, LongPathPrefix);
-    }
-
-    explicit WindowsPathHelper(const std::string& Path) :
-        WindowsPathHelper{Path.c_str()}
-    {}
-
-#define CALL_WIN_FUNC(WinFunc, ...) (WinFunc##W(m_LongPathW.c_str(), ##__VA_ARGS__))
-
-    bool PathFileExists_() const
-    {
-        return CALL_WIN_FUNC(PathFileExists) != FALSE;
-    }
-
-    DWORD GetFileAttributes_() const
-    {
-        return CALL_WIN_FUNC(GetFileAttributes);
-    }
-
-    bool SetFileAttributes_(DWORD dwAttributes) const
-    {
-        return CALL_WIN_FUNC(SetFileAttributes, dwAttributes) != FALSE;
-    }
-
-    bool CreateDirectory_() const
-    {
-        return CALL_WIN_FUNC(CreateDirectory, NULL) != FALSE;
-    }
-
-    bool DeleteFile_() const
-    {
-        return CALL_WIN_FUNC(DeleteFile) != FALSE;
-    }
-
-    bool RemoveDirectory_() const
-    {
-        return CALL_WIN_FUNC(RemoveDirectory) != FALSE;
-    }
-#undef CALL_WIN_FUNC
-
-    static std::string GetCurrentDirectory_()
-    {
-        std::string CurrDir;
-        // If the function succeeds, the return value specifies the number of characters that
-        // are written to the buffer, NOT including the terminating null character.
-        // HOWEVER, if the buffer that is pointed to by lpBuffer is not large enough,
-        // the return value specifies the required size of the buffer, in characters,
-        // INCLUDING the null-terminating character.
-        // https://docs.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getcurrentdirectory
-        auto BufferSize = GetCurrentDirectoryA(0, nullptr);
-
-        if (BufferSize > 1)
-        {
-            // Note that std::string::resize(n) resizes the string to a length of n characters.
-            CurrDir.resize(BufferSize - 1);
-
-            // BufferSize must include room for a terminating null character.
-            auto NumChars = GetCurrentDirectoryA(BufferSize, &CurrDir[0]);
-            VERIFY_EXPR(CurrDir.length() == NumChars);
-        }
-        return CurrDir;
-    }
-
-    static bool SetWorkingDirectory(const char* Path)
-    {
-        BasicFileSystem::SetWorkingDirectory(Path);
-        // If slash is missing at the end, it will be added
-        if (strlen(Path) < MAX_PATH - 2)
-        {
-            return SetCurrentDirectoryA(Path) != FALSE;
-        }
-        else
-        {
-            std::wstring PathW = WidenString(Path);
-            return SetCurrentDirectoryW(PathW.c_str()) != FALSE;
-        }
-    }
-
-    errno_t fopen(FILE** ppFile, const char* Mode) const
-    {
-        return _wfopen_s(ppFile, m_LongPathW.c_str(), WidenString(Mode).c_str());
-    }
-
-    std::string operator/(const char* Path) const
-    {
-        const auto WndSlash = WindowsFileSystem::SlashSymbol;
-
-        auto Res = m_Path;
-        if (Res.back() != WndSlash)
-            Res.push_back(WndSlash);
-        Res.append(Path);
-
-        return Res;
-    }
-
-    std::wstring operator/(const wchar_t* Path) const
-    {
-        auto Res = m_LongPathW;
-        if (Res.back() != L'\\')
-            Res.push_back(L'\\');
-        Res.append(Path);
-
-        return Res;
-    }
-
-    std::string operator/(const std::string& Path) const
-    {
-        return *this / Path.c_str();
-    }
-    std::wstring operator/(const std::wstring& Path) const
-    {
-        return *this / Path.c_str();
-    }
-
-private:
-    std::string  m_Path;
-    std::wstring m_LongPathW;
-};
-
-
-
 
 WindowsFile::WindowsFile(const FileOpenAttribs& OpenAttribs) :
     StandardFile{OpenAttribs}
@@ -231,7 +85,7 @@ WindowsFile::WindowsFile(const FileOpenAttribs& OpenAttribs) :
     VERIFY_EXPR(m_pFile == nullptr);
     const auto ModeStr = GetOpenModeStr();
 
-    const WindowsPathHelper WndPath{m_OpenAttribs.strFilePath};
+    const WindowsPathHelper WndPath{m_Path.c_str()};
     for (;;)
     {
         const auto err = WndPath.fopen(&m_pFile, ModeStr.c_str());
@@ -250,7 +104,7 @@ WindowsFile::WindowsFile(const FileOpenAttribs& OpenAttribs) :
         {
             char errstr[128];
             strerror_s(errstr, _countof(errstr), err);
-            LOG_ERROR_AND_THROW("Failed to open file ", m_OpenAttribs.strFilePath,
+            LOG_ERROR_AND_THROW("Failed to open file ", m_Path.c_str(),
                                 "\nThe following error occurred: ", errstr);
         }
     }
@@ -270,23 +124,36 @@ WindowsFile* WindowsFileSystem::OpenFile(const FileOpenAttribs& OpenAttribs)
     return pFile;
 }
 
-bool WindowsFileSystem::FileExists(const Char* strFilePath)
+static DWORD GetPathAttributes(const FileSystemLocation& Location)
 {
-    const WindowsPathHelper WndPath{strFilePath};
+    return WindowsPathHelper{Location.GetPath()}.GetFileAttributes_();
+}
 
-    if (!WndPath.PathFileExists_())
+bool WindowsFileSystem::FileExists(const FileSystemLocation& Location)
+{
+    const DWORD Attributes = GetPathAttributes(Location);
+    return Attributes != INVALID_FILE_ATTRIBUTES && (Attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+bool WindowsFileSystem::PathExists(const FileSystemLocation& Location)
+{
+    return GetPathAttributes(Location) != INVALID_FILE_ATTRIBUTES;
+}
+
+bool WindowsFileSystem::IsDirectory(const FileSystemLocation& Location)
+{
+    const DWORD Attributes = GetPathAttributes(Location);
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
+    {
+        LOG_WARNING_MESSAGE("Path '", Location.GetDisplayName(), "' does not exist. Use PathExists function to check if path exists.");
         return false;
-
-    auto FileAttribs = WndPath.GetFileAttributes_();
-    if (FileAttribs == INVALID_FILE_ATTRIBUTES)
-        return false;
-
-    return (FileAttribs & FILE_ATTRIBUTE_DIRECTORY) == 0;
+    }
+    return (Attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
 static bool CreateDirectoryImpl(const Char* strPath)
 {
-    if (strPath == nullptr || strPath[0] == '\0')
+    if (strPath[0] == '\0')
     {
         UNEXPECTED("Path must not be null or empty");
         return false;
@@ -337,10 +204,10 @@ inline bool IsDblDot(const CharType Name[])
     return Name[0] == CharType{'.'} && Name[1] == CharType{'.'} && Name[2] == 0;
 }
 
-void WindowsFileSystem::ClearDirectory(const Char* strPath, bool Recursive)
+void WindowsFileSystem::ClearDirectory(const FileSystemLocation& Location, bool Recursive)
 {
     // Find the first file in the directory.
-    WindowsPathHelper Directory{strPath};
+    WindowsPathHelper Directory{Location.GetPath()};
 
     const auto SearchPattern = Directory / L"*";
 
@@ -356,6 +223,10 @@ void WindowsFileSystem::ClearDirectory(const Char* strPath, bool Recursive)
     // List all the files in the directory
     do
     {
+        const String Name = WideToUtf8(ffd.cFileName);
+        if (Name.empty())
+            continue;
+
         if (ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
         {
             if (Recursive)
@@ -363,7 +234,7 @@ void WindowsFileSystem::ClearDirectory(const Char* strPath, bool Recursive)
                 // Skip '.' and '..'
                 if (!IsDot(ffd.cFileName) && !IsDblDot(ffd.cFileName))
                 {
-                    auto SubDirName = Directory / NarrowString(ffd.cFileName);
+                    auto SubDirName = Directory / Name;
                     ClearDirectory(SubDirName.c_str(), Recursive);
 
                     if (!WindowsPathHelper{SubDirName}.RemoveDirectory_())
@@ -375,7 +246,7 @@ void WindowsFileSystem::ClearDirectory(const Char* strPath, bool Recursive)
         }
         else
         {
-            auto FileName = Directory / NarrowString(ffd.cFileName);
+            auto FileName = Directory / Name;
             DeleteFileImpl(FileName.c_str());
         }
     } while (FindNextFileW(hFind, &ffd) != 0);
@@ -398,23 +269,17 @@ static void DeleteFileImpl(const Char* strPath)
     }
 }
 
-void WindowsFileSystem::DeleteDirectory(const Char* strPath)
+void WindowsFileSystem::DeleteDirectory(const FileSystemLocation& Location)
 {
-    ClearDirectory(strPath, true);
+    ClearDirectory(Location, true);
 
-    const WindowsPathHelper WndPath{strPath};
+    const WindowsPathHelper WndPath{Location.GetPath()};
     if (!WndPath.RemoveDirectory_())
     {
-        LOG_ERROR_MESSAGE("Failed to remove directory '", strPath, "'. Error code: ", GetLastError());
+        LOG_ERROR_MESSAGE("Failed to remove directory '", Location.GetDisplayName(), "'. Error code: ", GetLastError());
     }
 }
 
-
-bool WindowsFileSystem::PathExists(const Char* strPath)
-{
-    const WindowsPathHelper WndPath{strPath};
-    return WndPath.PathFileExists_();
-}
 
 void WindowsFileSystem::SetWorkingDirectory(const Char* strWorkingDir)
 {
@@ -455,124 +320,9 @@ WindowsFileSystem::SearchFilesResult WindowsFileSystem::Search(const Char* Searc
     return SearchRes;
 }
 
-WindowsFileSystem::SearchFilesResult WindowsFileSystem::SearchRecursive(const Char* Dir, const Char* SearchPattern)
+WindowsFileSystem::SearchFilesResult WindowsFileSystem::SearchRecursive(const FileSystemLocation& Directory, const Char* SearchPattern)
 {
-    return Diligent::SearchRecursive<WindowsFileSystem>(Dir, SearchPattern);
-}
-
-static DWORD FileDialogFlagsToOFNFlags(FILE_DIALOG_FLAGS FileDialogFlags)
-{
-    DWORD OFNFlags = 0;
-    while (FileDialogFlags != FILE_DIALOG_FLAG_NONE)
-    {
-        auto Flag = FileDialogFlags & ~static_cast<FILE_DIALOG_FLAGS>(static_cast<Uint32>(FileDialogFlags) - 1);
-        switch (Flag)
-        {
-            case FILE_DIALOG_FLAG_DONT_ADD_TO_RECENT:
-                OFNFlags |= OFN_DONTADDTORECENT;
-                break;
-
-            case FILE_DIALOG_FLAG_FILE_MUST_EXIST:
-                OFNFlags |= OFN_FILEMUSTEXIST;
-                break;
-
-            case FILE_DIALOG_FLAG_NO_CHANGE_DIR:
-                OFNFlags |= OFN_NOCHANGEDIR;
-                break;
-
-            case FILE_DIALOG_FLAG_OVERWRITE_PROMPT:
-                OFNFlags |= OFN_OVERWRITEPROMPT;
-                break;
-
-            default:
-                UNEXPECTED("Unknown file dialog flag (", Flag, ")");
-        }
-        FileDialogFlags &= ~Flag;
-    }
-    return OFNFlags;
-}
-
-std::string WindowsFileSystem::FileDialog(const FileDialogAttribs& DialogAttribs)
-{
-    OPENFILENAMEA ofn = {};
-
-    char buffer[1024] = {};
-    ofn.lStructSize   = sizeof(ofn);
-    ofn.lpstrFilter   = DialogAttribs.Filter;
-    ofn.lpstrFile     = buffer;
-    ofn.nMaxFile      = _countof(buffer);
-    ofn.lpstrTitle    = DialogAttribs.Title;
-    ofn.Flags         = FileDialogFlagsToOFNFlags(DialogAttribs.Flags);
-
-    std::string FileName;
-    if (DialogAttribs.Type == FILE_DIALOG_TYPE_OPEN ? GetOpenFileNameA(&ofn) : GetSaveFileNameA(&ofn))
-    {
-        FileName = buffer;
-    }
-    return FileName;
-}
-
-std::string WindowsFileSystem::OpenFolderDialog(const char* Title)
-{
-#if !(defined(__MINGW64__) || defined(__MINGW32__))
-    if (Title == nullptr)
-        Title = "Select Folder";
-
-    CComPtr<IFileOpenDialog> pDialog;
-    // Create the FileOpenDialog object.
-    auto hr = CoCreateInstance(CLSID_FileOpenDialog, NULL, CLSCTX_ALL, IID_IFileOpenDialog, reinterpret_cast<void**>(&pDialog));
-    if (FAILED(hr))
-    {
-        UNEXPECTED("Failed to create File Open Dialog");
-        return "";
-    }
-
-    DWORD dwOptions = 0;
-    if (SUCCEEDED(pDialog->GetOptions(&dwOptions)))
-    {
-        pDialog->SetOptions(dwOptions | FOS_PICKFOLDERS | FOS_NOCHANGEDIR);
-    }
-    pDialog->SetTitle(WidenString(Title).c_str());
-
-    // Show the dialog box.
-    hr = pDialog->Show(NULL);
-    if (FAILED(hr))
-    {
-        // The user pressed Cancel
-        return "";
-    }
-
-    // Get the file name from the dialog box.
-    CComPtr<IShellItem> pItem;
-    hr = pDialog->GetResult(&pItem);
-    if (FAILED(hr))
-        return "";
-
-    PWSTR pszFilePath = nullptr;
-    hr                = pItem->GetDisplayName(SIGDN_FILESYSPATH, &pszFilePath);
-    if (FAILED(hr))
-        return "";
-
-    std::string FolderPath{NarrowString(pszFilePath)};
-    CoTaskMemFree(pszFilePath);
-
-    return FolderPath;
-#else
-    LOG_WARNING_MESSAGE("Open folder dialog is not supported on MinGW");
-    return "";
-#endif
-}
-
-bool WindowsFileSystem::IsDirectory(const Char* strPath)
-{
-    const WindowsPathHelper WndPath{strPath};
-    if (!WndPath.PathFileExists_())
-    {
-        LOG_WARNING_MESSAGE("Path '", strPath, "' does not exist. Use PathExists function to check if path exists.");
-        return false;
-    }
-
-    return (WndPath.GetFileAttributes_() & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    return Diligent::SearchRecursive<WindowsFileSystem>(Directory.GetPath(), SearchPattern);
 }
 
 std::string GetCurrentDirectoryImpl()
@@ -589,7 +339,12 @@ std::string GetLocalAppDataDirectoryImpl(const char* AppName, bool Create)
     if (SUCCEEDED(hr))
     {
         VERIFY_EXPR(Path != nullptr);
-        AppDataDir = NarrowString(Path);
+        AppDataDir = Path != nullptr ? WideToUtf8(Path) : String{};
+        if (AppDataDir.empty())
+        {
+            CoTaskMemFree(Path);
+            return {};
+        }
         if (!WindowsFileSystem::IsSlash(AppDataDir.back()))
             AppDataDir.push_back(WindowsFileSystem::SlashSymbol);
 
@@ -599,13 +354,12 @@ std::string GetLocalAppDataDirectoryImpl(const char* AppName, bool Create)
         }
         else
         {
-            CHAR ExeFilePath[MAX_PATH];
-            // If the GetModuleFileNameA succeeds, the return value is the length of the string that is
-            // copied to the buffer, in characters, not including the terminating null character.
-            if (GetModuleFileNameA(NULL, ExeFilePath, MAX_PATH) > 0)
+            wchar_t     ExeFilePath[MAX_PATH];
+            const DWORD Length = GetModuleFileNameW(nullptr, ExeFilePath, MAX_PATH);
+            if (Length > 0 && Length < MAX_PATH)
             {
                 std::string FileName;
-                WindowsFileSystem::GetPathComponents(ExeFilePath, nullptr, &FileName);
+                WindowsFileSystem::GetPathComponents(WideToUtf8({ExeFilePath, Length}), nullptr, &FileName);
                 // Remove extension
                 auto DotPos = FileName.find_last_of('.');
                 if (DotPos != std::string::npos)

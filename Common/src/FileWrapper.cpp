@@ -30,42 +30,37 @@
 namespace Diligent
 {
 
-bool FileWrapper::ReadWholeFile(const char* FilePath, std::vector<Uint8>& Data, bool Silent)
+bool FileWrapper::ReadWholeFile(const FileSystemLocation& Location, std::vector<Uint8>& Data, bool Silent)
 {
-    if (FilePath == nullptr)
+    if (!Location)
     {
         DEV_ERROR("File path must not be null");
         return false;
     }
 
-    FileWrapper File{FilePath, EFileAccessMode::Read};
+    FileWrapper File{Location, EFileAccessMode::Read};
     if (!File)
     {
         if (!Silent)
         {
-            LOG_ERROR_MESSAGE("Failed to open file '", FilePath, "'.");
+            LOG_ERROR_MESSAGE("Failed to open file '", Location.GetDisplayName(), "'.");
         }
         return false;
     }
 
     const size_t Size = File->GetSize();
     Data.resize(Size);
-    if (Size > 0)
+    if (Size > 0 && !File->Read(Data.data(), Size))
     {
-        if (!File->Read(Data.data(), Size))
-        {
-            if (!Silent)
-            {
-                LOG_ERROR_MESSAGE("Failed to read file '", FilePath, "'.");
-            }
-            return false;
-        }
+        if (!Silent)
+            LOG_ERROR_MESSAGE("Failed to read file '", Location.GetDisplayName(), "'.");
+        return false;
     }
 
     return true;
 }
 
-bool FileWrapper::ReadWholeFile(const char* FilePath, IDataBlob** ppData, bool Silent)
+bool FileWrapper::ReadWholeFile(const FileSystemLocation& Location, IDataBlob** ppData, bool Silent)
 {
     if (ppData == nullptr)
     {
@@ -75,12 +70,12 @@ bool FileWrapper::ReadWholeFile(const char* FilePath, IDataBlob** ppData, bool S
 
     DEV_CHECK_ERR(*ppData == nullptr, "Data pointer is not null. This may result in memory leak.");
 
-    FileWrapper File{FilePath, EFileAccessMode::Read};
+    FileWrapper File{Location, EFileAccessMode::Read};
     if (!File)
     {
         if (!Silent)
         {
-            LOG_ERROR_MESSAGE("Failed to open file '", FilePath, "'.");
+            LOG_ERROR_MESSAGE("Failed to open file '", Location.GetDisplayName(), "'.");
         }
         return false;
     }
@@ -90,7 +85,7 @@ bool FileWrapper::ReadWholeFile(const char* FilePath, IDataBlob** ppData, bool S
     {
         if (!Silent)
         {
-            LOG_ERROR_MESSAGE("Failed to read file '", FilePath, "'.");
+            LOG_ERROR_MESSAGE("Failed to read file '", Location.GetDisplayName(), "'.");
         }
         return false;
     }
@@ -99,9 +94,9 @@ bool FileWrapper::ReadWholeFile(const char* FilePath, IDataBlob** ppData, bool S
     return true;
 }
 
-bool FileWrapper::WriteFile(const char* FilePath, const void* Data, size_t Size, bool Silent)
+bool FileWrapper::WriteFile(const FileSystemLocation& Location, const void* Data, size_t Size, bool Silent)
 {
-    if (FilePath == nullptr || FilePath[0] == '\0')
+    if (!Location)
     {
         DEV_ERROR("File path must not be null or empty");
         return false;
@@ -113,12 +108,12 @@ bool FileWrapper::WriteFile(const char* FilePath, const void* Data, size_t Size,
         return false;
     }
 
-    FileWrapper File{FilePath, EFileAccessMode::Overwrite};
+    FileWrapper File{Location, EFileAccessMode::Overwrite};
     if (!File)
     {
         if (!Silent)
         {
-            LOG_ERROR_MESSAGE("Failed to open file '", FilePath, "'.");
+            LOG_ERROR_MESSAGE("Failed to open file '", Location.GetDisplayName(), "'.");
         }
         return false;
     }
@@ -127,7 +122,7 @@ bool FileWrapper::WriteFile(const char* FilePath, const void* Data, size_t Size,
     {
         if (!Silent)
         {
-            LOG_ERROR_MESSAGE("Failed to write to file '", FilePath, "'.");
+            LOG_ERROR_MESSAGE("Failed to write to file '", Location.GetDisplayName(), "'.");
         }
         return false;
     }

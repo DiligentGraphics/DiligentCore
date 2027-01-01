@@ -70,12 +70,12 @@ struct WindowsStoreFileSystem : public BasicFileSystem
 public:
     static WindowsStoreFile* OpenFile(const FileOpenAttribs& OpenAttribs);
 
-    static bool FileExists(const Char* strFilePath);
-    static bool PathExists(const Char* strPath);
+    static bool FileExists(const FileSystemLocation& Location);
+    static bool PathExists(const FileSystemLocation& Location);
 
-    static bool CreateDirectory(const Char* strPath);
-    static void ClearDirectory(const Char* strPath);
-    static void DeleteFile(const Char* strPath);
+    static bool CreateDirectory(const FileSystemLocation& Location);
+    static void ClearDirectory(const FileSystemLocation& Location);
+    static void DeleteFile(const FileSystemLocation& Location);
 
     static std::vector<std::unique_ptr<FindFileData>> Search(const Char* SearchPattern);
 

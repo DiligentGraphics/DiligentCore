@@ -80,8 +80,8 @@ struct AndroidFileSystemHelper
 
     bool OpenFile(const FileOpenAttribs& OpenAttribs, std::fstream& FS, AAsset*& AssetFile)
     {
-        const char* fileName = OpenAttribs.strFilePath;
-        if (fileName == nullptr || fileName[0] == '\0')
+        const char* fileName = OpenAttribs.Location.GetPath();
+        if (fileName[0] == '\0')
         {
             return false;
         }
@@ -170,9 +170,9 @@ bool AndroidFile::Open(const FileOpenAttribs& OpenAttribs, std::fstream& IFS, AA
 AndroidFile::AndroidFile(const FileOpenAttribs& OpenAttribs) :
     BasicFile{OpenAttribs}
 {
-    if (!Open(m_OpenAttribs, m_FS, m_AssetFile))
+    if (!Open(OpenAttribs, m_FS, m_AssetFile))
     {
-        LOG_ERROR_AND_THROW("Failed to open file ", m_OpenAttribs.strFilePath);
+        LOG_ERROR_AND_THROW("Failed to open file ", m_Path.c_str());
     }
 }
 
@@ -290,19 +290,15 @@ AndroidFile* AndroidFileSystem::OpenFile(const FileOpenAttribs& OpenAttribs)
     return pFile;
 }
 
-bool AndroidFileSystem::FileExists(const Char* strFilePath)
+bool AndroidFileSystem::FileExists(const FileSystemLocation& Location)
 {
-    std::fstream    FS;
-    AAsset*         AssetFile = nullptr;
-    FileOpenAttribs OpenAttribs;
-    OpenAttribs.strFilePath = strFilePath;
-    BasicFile   DummyFile{OpenAttribs};
-    const auto& Path   = DummyFile.GetPath(); // This is necessary to correct slashes
-    bool        Exists = AndroidFile::Open(Path.c_str(), FS, AssetFile);
+    std::fstream FS;
+    AAsset*      AssetFile = nullptr;
+    const bool   Exists    = AndroidFile::Open(FileOpenAttribs{Location}, FS, AssetFile);
 
     if (FS && FS.is_open())
         FS.close();
-    if (AssetFile != nullptr)
+    if (Exists && AssetFile != nullptr)
         AAsset_close(AssetFile);
 
     return Exists;

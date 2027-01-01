@@ -26,20 +26,68 @@
 
 #pragma once
 
-#include <memory>
-#include <vector>
+#include <functional>
+#include <variant>
 
 #include "../../Basic/interface/BasicFileSystem.hpp"
 #include "../../Basic/interface/StandardFile.hpp"
 #include "../../Linux/interface/LinuxFileSystem.hpp"
+#include "EmscriptenBrowserObject.hpp"
 
 namespace Diligent
 {
 
-using EmscriptenFile = StandardFile;
+/// Browser file I/O on the main browser thread requires a JSPI-enabled call stack.
+/// Do not access the same file concurrently.
+class EmscriptenFile final : public BasicFile
+{
+public:
+    ~EmscriptenFile() override;
+
+    EmscriptenFile(const EmscriptenFile&) = delete;
+
+    EmscriptenFile& operator=(const EmscriptenFile&) = delete;
+
+    bool Read(IDataBlob* pData);
+
+    bool Read(void* pData, size_t Size);
+
+    bool Write(const void* pData, size_t Size);
+
+    size_t GetSize();
+
+    size_t GetPos();
+
+    bool SetPos(size_t Offset, FilePosOrigin Origin);
+
+private:
+    friend struct EmscriptenFileSystem;
+
+    struct BrowserFile
+    {
+        EmscriptenBrowserObject Object;
+        size_t                  Size = 0;
+        size_t                  Pos  = 0;
+    };
+
+    explicit EmscriptenFile(const FileOpenAttribs& Attribs);
+    EmscriptenFile(const FileOpenAttribs& Attribs, std::in_place_type_t<BrowserFile>);
+
+    std::variant<StandardFile, BrowserFile> m_File;
+};
 
 struct EmscriptenFileSystem : public LinuxFileSystem
 {
+    static EmscriptenFile* OpenFile(const FileOpenAttribs& Attribs);
+
+    static bool FileExists(const FileSystemLocation& Location);
+    static bool PathExists(const FileSystemLocation& Location);
+    static bool IsDirectory(const FileSystemLocation& Location);
+
+    static bool EnumerateFiles(const FileSystemLocation&                             Directory,
+                               bool                                                  IsRecursive,
+                               const std::function<bool(const FileSystemLocation&)>& VisitFile);
+
     /// Returns /app-data, with AppName appended when nonempty, in the virtual filesystem.
     /// Creates the directory if Create is true. By default, files are kept in memory
     /// and do not persist across page reloads.

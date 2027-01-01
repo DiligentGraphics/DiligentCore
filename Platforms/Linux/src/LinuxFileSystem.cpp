@@ -60,46 +60,39 @@ LinuxFile* LinuxFileSystem::OpenFile(const FileOpenAttribs& OpenAttribs)
 }
 #endif
 
-bool LinuxFileSystem::FileExists(const Char* strFilePath)
+bool LinuxFileSystem::FileExists(const FileSystemLocation& Location)
 {
-    std::string path{strFilePath};
-    CorrectSlashes(path);
-
     struct stat StatBuff;
-    if (stat(path.c_str(), &StatBuff) != 0)
+    if (stat(Location.GetPath(), &StatBuff) != 0)
         return false;
 
     return !S_ISDIR(StatBuff.st_mode);
 }
 
-bool LinuxFileSystem::PathExists(const Char* strPath)
+bool LinuxFileSystem::PathExists(const FileSystemLocation& Location)
 {
-    std::string path{strPath};
-    CorrectSlashes(path);
-
     struct stat StatBuff;
-    return (stat(path.c_str(), &StatBuff) == 0);
+    return (stat(Location.GetPath(), &StatBuff) == 0);
 }
 
-bool LinuxFileSystem::CreateDirectory(const Char* strPath)
+bool LinuxFileSystem::CreateDirectory(const FileSystemLocation& Location)
 {
-    if (strPath == nullptr || strPath[0] == '\0')
+    const auto* Path = Location.GetPath();
+    if (Path[0] == '\0')
     {
         UNEXPECTED("Path must not be null or empty");
         return false;
     }
-
-    std::string path = strPath;
-    CorrectSlashes(path);
+    const std::string_view path{Path};
 
     size_t position = 0;
     while (position != std::string::npos)
     {
-        position     = path.find(SlashSymbol, position + 1);
-        auto subPath = path.substr(0, position);
-        if (!PathExists(subPath.c_str()))
+        position           = path.find(SlashSymbol, position + 1);
+        const auto subPath = FileSystemLocation::FromNativePath(String{path.substr(0, position)});
+        if (!PathExists(subPath))
         {
-            if (mkdir(subPath.c_str(), S_IRWXU | S_IRWXG | S_IRWXO) != 0)
+            if (mkdir(subPath.GetPath(), S_IRWXU | S_IRWXG | S_IRWXO) != 0)
             {
                 // If multiple threads are trying to create the same directory, it is possible
                 // that the directory has been created by another thread, which is OK.
@@ -114,11 +107,8 @@ bool LinuxFileSystem::CreateDirectory(const Char* strPath)
 // The maximum number of file descriptors that shall be used by nftw() while traversing the file tree.
 static constexpr int MaxOpenNTFWDescriptors = 32;
 
-void LinuxFileSystem::ClearDirectory(const Char* strPath, bool Recursive)
+void LinuxFileSystem::ClearDirectory(const FileSystemLocation& Location, bool Recursive)
 {
-    std::string path{strPath};
-    LinuxFileSystem::CorrectSlashes(path);
-
     auto Callaback = Recursive ?
         [](const char* Path, const struct stat* pStat, int Type, FTW* pFTWB) {
             if (pFTWB->level >= 1)
@@ -133,35 +123,29 @@ void LinuxFileSystem::ClearDirectory(const Char* strPath, bool Recursive)
                 return 0;
         };
 
-    nftw(path.c_str(), Callaback, MaxOpenNTFWDescriptors, FTW_DEPTH | FTW_MOUNT | FTW_PHYS);
+    nftw(Location.GetPath(), Callaback, MaxOpenNTFWDescriptors, FTW_DEPTH | FTW_MOUNT | FTW_PHYS);
 }
 
-void LinuxFileSystem::DeleteFile(const Char* strPath)
+void LinuxFileSystem::DeleteFile(const FileSystemLocation& Location)
 {
-    remove(strPath);
+    remove(Location.GetPath());
 }
 
-bool LinuxFileSystem::DeleteDirectory(const Char* strPath)
+bool LinuxFileSystem::DeleteDirectory(const FileSystemLocation& Location)
 {
-    std::string path{strPath};
-    LinuxFileSystem::CorrectSlashes(path);
-
     auto Callaback =
         [](const char* Path, const struct stat* pStat, int Type, FTW* pFTWB) {
             return remove(Path);
         };
 
-    const auto res = nftw(path.c_str(), Callaback, MaxOpenNTFWDescriptors, FTW_DEPTH | FTW_MOUNT | FTW_PHYS);
+    const auto res = nftw(Location.GetPath(), Callaback, MaxOpenNTFWDescriptors, FTW_DEPTH | FTW_MOUNT | FTW_PHYS);
     return res == 0;
 }
 
-bool LinuxFileSystem::IsDirectory(const Char* strPath)
+bool LinuxFileSystem::IsDirectory(const FileSystemLocation& Location)
 {
-    std::string path{strPath};
-    CorrectSlashes(path);
-
     struct stat StatBuff;
-    if (stat(path.c_str(), &StatBuff) != 0)
+    if (stat(Location.GetPath(), &StatBuff) != 0)
         return false;
 
     return S_ISDIR(StatBuff.st_mode);
@@ -195,10 +179,10 @@ LinuxFileSystem::SearchFilesResult LinuxFileSystem::Search(const Char* SearchPat
     return SearchRes;
 }
 
-LinuxFileSystem::SearchFilesResult LinuxFileSystem::SearchRecursive(const Char* Dir, const Char* SearchPattern)
+LinuxFileSystem::SearchFilesResult LinuxFileSystem::SearchRecursive(const FileSystemLocation& Directory, const Char* SearchPattern)
 {
 #if PLATFORM_LINUX || PLATFORM_APPLE
-    return Diligent::SearchRecursive<LinuxFileSystem>(Dir, SearchPattern);
+    return Diligent::SearchRecursive<LinuxFileSystem>(Directory.GetPath(), SearchPattern);
 #else
     UNSUPPORTED("Not implemented");
     return {};

@@ -29,8 +29,12 @@
 
 #include <string_view>
 #include <vector>
+#include <functional>
+#include <utility>
+
 #include "../../../Primitives/interface/BasicTypes.h"
 #include "../../../Primitives/interface/FlagEnum.h"
+#include "../../interface/FileSystemLocation.hpp"
 
 namespace Diligent
 {
@@ -62,13 +66,29 @@ enum class PathRootType
 
 struct FileOpenAttribs
 {
-    const Char*     strFilePath;
-    EFileAccessMode AccessMode;
-    FileOpenAttribs(const Char*     Path   = nullptr,
-                    EFileAccessMode Access = EFileAccessMode::Read) :
-        strFilePath{Path},
+    FileSystemLocation Location;
+    EFileAccessMode    AccessMode = EFileAccessMode::Read;
+
+    FileOpenAttribs(FileSystemLocation _Location = {},
+                    EFileAccessMode    Access    = EFileAccessMode::Read) :
+        Location{std::move(_Location)},
         AccessMode{Access}
     {}
+
+    // Preserve implicit conversion at APIs accepting FileOpenAttribs directly.
+    FileOpenAttribs(const Char* Path, EFileAccessMode Access = EFileAccessMode::Read) :
+        FileOpenAttribs{FileSystemLocation{Path}, Access}
+    {}
+
+    FileOpenAttribs(String Path, EFileAccessMode Access = EFileAccessMode::Read) :
+        FileOpenAttribs{FileSystemLocation{std::move(Path)}, Access}
+    {}
+};
+
+struct FindFileData
+{
+    String Name;
+    bool   IsDirectory = false;
 };
 
 class BasicFile
@@ -83,67 +103,7 @@ protected:
     String GetOpenModeStr();
 
     const String          m_Path;
-    const FileOpenAttribs m_OpenAttribs;
-};
-
-
-enum FILE_DIALOG_FLAGS : Uint32
-{
-    FILE_DIALOG_FLAG_NONE = 0x000,
-
-    /// Prevents the system from adding a link to the selected file in the file system
-    /// directory that contains the user's most recently used documents.
-    FILE_DIALOG_FLAG_DONT_ADD_TO_RECENT = 0x001,
-
-    /// Only existing files can be opened
-    FILE_DIALOG_FLAG_FILE_MUST_EXIST = 0x002,
-
-    /// Restores the current directory to its original value if the user changed the
-    /// directory while searching for files.
-    FILE_DIALOG_FLAG_NO_CHANGE_DIR = 0x004,
-
-    /// Causes the Save As dialog box to show a message box if the selected file already exists.
-    FILE_DIALOG_FLAG_OVERWRITE_PROMPT = 0x008
-};
-DEFINE_FLAG_ENUM_OPERATORS(FILE_DIALOG_FLAGS);
-
-enum FILE_DIALOG_TYPE : Uint32
-{
-    FILE_DIALOG_TYPE_OPEN,
-    FILE_DIALOG_TYPE_SAVE
-};
-
-struct FileDialogAttribs
-{
-    FILE_DIALOG_TYPE  Type  = FILE_DIALOG_TYPE_OPEN;
-    FILE_DIALOG_FLAGS Flags = FILE_DIALOG_FLAG_NONE;
-
-    const char* Title  = nullptr;
-    const char* Filter = nullptr;
-
-    FileDialogAttribs() noexcept {}
-
-    explicit FileDialogAttribs(FILE_DIALOG_TYPE _Type) noexcept :
-        Type{_Type}
-    {
-        switch (Type)
-        {
-            case FILE_DIALOG_TYPE_OPEN:
-                Flags = FILE_DIALOG_FLAG_DONT_ADD_TO_RECENT | FILE_DIALOG_FLAG_FILE_MUST_EXIST | FILE_DIALOG_FLAG_NO_CHANGE_DIR;
-                break;
-
-            case FILE_DIALOG_TYPE_SAVE:
-                Flags = FILE_DIALOG_FLAG_DONT_ADD_TO_RECENT | FILE_DIALOG_FLAG_OVERWRITE_PROMPT | FILE_DIALOG_FLAG_NO_CHANGE_DIR;
-                break;
-        }
-    }
-};
-
-
-struct FindFileData
-{
-    String Name;
-    bool   IsDirectory = false;
+    const EFileAccessMode m_AccessMode;
 };
 
 /// Basic platform-specific file system functions
@@ -161,10 +121,14 @@ public:
 
     using SearchFilesResult = std::vector<FindFileData>;
 
-    static BasicFile* OpenFile(FileOpenAttribs& OpenAttribs);
-    static void       ReleaseFile(BasicFile*);
+    static BasicFile* OpenFile(const FileOpenAttribs& OpenAttribs);
 
-    static bool FileExists(const Char* strFilePath);
+    static bool EnumerateFiles(const FileSystemLocation&                             Directory,
+                               bool                                                  IsRecursive,
+                               const std::function<bool(const FileSystemLocation&)>& VisitFile);
+    static void ReleaseFile(BasicFile*);
+
+    static bool FileExists(const FileSystemLocation& Location);
 
     static void SetWorkingDirectory(const Char* strWorkingDir) { m_strWorkingDirectory = strWorkingDir; }
 
@@ -277,8 +241,6 @@ public:
                                     size_t&     Prefix1Len,
                                     size_t&     Prefix2Len);
 
-    static std::string FileDialog(const FileDialogAttribs& DialogAttribs);
-    static std::string OpenFolderDialog(const char* Title);
 
 protected:
     static String m_strWorkingDirectory;
