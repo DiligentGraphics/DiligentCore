@@ -292,7 +292,7 @@ TEST(GraphicsAccessories_GraphicsAccessories, GetTextureFormatAttribs)
             TEX_FORMAT_RG16_TYPELESS, TEX_FORMAT_RG16_FLOAT, TEX_FORMAT_RG16_UNORM, TEX_FORMAT_RG16_UINT, TEX_FORMAT_RG16_SNORM, TEX_FORMAT_RG16_SINT,
             TEX_FORMAT_R32_TYPELESS, TEX_FORMAT_D32_FLOAT, TEX_FORMAT_R32_FLOAT, TEX_FORMAT_R32_UINT, TEX_FORMAT_R32_SINT,
             TEX_FORMAT_R24G8_TYPELESS, TEX_FORMAT_D24_UNORM_S8_UINT, TEX_FORMAT_R24_UNORM_X8_TYPELESS, TEX_FORMAT_X24_TYPELESS_G8_UINT,
-            TEX_FORMAT_RGB9E5_SHAREDEXP, TEX_FORMAT_RG8_B8G8_UNORM, TEX_FORMAT_G8R8_G8B8_UNORM,
+            TEX_FORMAT_RGB9E5_SHAREDEXP,
             TEX_FORMAT_BGRA8_UNORM, TEX_FORMAT_BGRX8_UNORM, TEX_FORMAT_R10G10B10_XR_BIAS_A2_UNORM,
             TEX_FORMAT_BGRA8_TYPELESS, TEX_FORMAT_BGRA8_UNORM_SRGB, TEX_FORMAT_BGRX8_TYPELESS, TEX_FORMAT_BGRX8_UNORM_SRGB //
         };
@@ -317,7 +317,6 @@ TEST(GraphicsAccessories_GraphicsAccessories, GetTextureFormatAttribs)
             TEX_FORMAT_RGBA32_TYPELESS, TEX_FORMAT_RGBA32_FLOAT, TEX_FORMAT_RGBA32_UINT, TEX_FORMAT_RGBA32_SINT,
             TEX_FORMAT_RGBA16_TYPELESS, TEX_FORMAT_RGBA16_FLOAT, TEX_FORMAT_RGBA16_UNORM, TEX_FORMAT_RGBA16_UINT, TEX_FORMAT_RGBA16_SNORM, TEX_FORMAT_RGBA16_SINT,
             TEX_FORMAT_RGBA8_TYPELESS, TEX_FORMAT_RGBA8_UNORM, TEX_FORMAT_RGBA8_UNORM_SRGB, TEX_FORMAT_RGBA8_UINT, TEX_FORMAT_RGBA8_SNORM, TEX_FORMAT_RGBA8_SINT,
-            TEX_FORMAT_RG8_B8G8_UNORM, TEX_FORMAT_G8R8_G8B8_UNORM,
             TEX_FORMAT_BGRA8_UNORM, TEX_FORMAT_BGRX8_UNORM, TEX_FORMAT_BGRA8_TYPELESS, TEX_FORMAT_BGRA8_UNORM_SRGB, TEX_FORMAT_BGRX8_TYPELESS, TEX_FORMAT_BGRX8_UNORM_SRGB //
         };
     CheckNumComponents(std::begin(_4ComponentFormats), std::end(_4ComponentFormats), 4);
@@ -327,7 +326,9 @@ TEST(GraphicsAccessories_GraphicsAccessories, GetTextureFormatAttribs)
             TEX_FORMAT_RGB32_TYPELESS,
             TEX_FORMAT_RGB32_FLOAT,
             TEX_FORMAT_RGB32_UINT,
-            TEX_FORMAT_RGB32_SINT //
+            TEX_FORMAT_RGB32_SINT,
+            TEX_FORMAT_RG8_B8G8_UNORM,
+            TEX_FORMAT_G8R8_G8B8_UNORM //
         };
     CheckNumComponents(std::begin(_3ComponentFormats), std::end(_3ComponentFormats), 3);
 
@@ -405,8 +406,6 @@ TEST(GraphicsAccessories_GraphicsAccessories, GetTextureFormatAttribs)
             TEX_FORMAT_R8_UNORM,
             TEX_FORMAT_A8_UNORM,
             TEX_FORMAT_R1_UNORM,
-            TEX_FORMAT_RG8_B8G8_UNORM,
-            TEX_FORMAT_G8R8_G8B8_UNORM,
             TEX_FORMAT_BGRA8_UNORM,
             TEX_FORMAT_BGRX8_UNORM //
         };
@@ -490,9 +489,19 @@ TEST(GraphicsAccessories_GraphicsAccessories, GetTextureFormatAttribs)
             TEX_FORMAT_BC4_TYPELESS, TEX_FORMAT_BC4_UNORM, TEX_FORMAT_BC4_SNORM,
             TEX_FORMAT_BC5_TYPELESS, TEX_FORMAT_BC5_UNORM, TEX_FORMAT_BC5_SNORM,
             TEX_FORMAT_BC6H_TYPELESS, TEX_FORMAT_BC6H_UF16, TEX_FORMAT_BC6H_SF16,
-            TEX_FORMAT_BC7_TYPELESS, TEX_FORMAT_BC7_UNORM, TEX_FORMAT_BC7_UNORM_SRGB //
+            TEX_FORMAT_BC7_TYPELESS, TEX_FORMAT_BC7_UNORM, TEX_FORMAT_BC7_UNORM_SRGB,
+            TEX_FORMAT_RG8_B8G8_UNORM, TEX_FORMAT_G8R8_G8B8_UNORM //
         };
     CheckComponentType(std::begin(CompressedFormats), std::end(CompressedFormats), COMPONENT_TYPE_COMPRESSED);
+
+    // Packed 4:2:2 formats store two texels in every 4-byte element
+    for (TEXTURE_FORMAT Fmt : {TEX_FORMAT_RG8_B8G8_UNORM, TEX_FORMAT_G8R8_G8B8_UNORM})
+    {
+        const TextureFormatAttribs& FmtAttrs = GetTextureFormatAttribs(Fmt);
+        EXPECT_EQ(FmtAttrs.GetElementSize(), 4u);
+        EXPECT_EQ(FmtAttrs.BlockWidth, 2u);
+        EXPECT_EQ(FmtAttrs.BlockHeight, 1u);
+    }
 }
 
 TEST(GraphicsAccessories_GraphicsAccessories, ConvertTypelessFormats)
@@ -1051,6 +1060,31 @@ TEST(GraphicsAccessories_GraphicsAccessories, GetMipLevelProperties)
     EXPECT_EQ(Props.DepthSliceSize, 8u);
     EXPECT_EQ(Props.MipSize, 8u);
 
+    for (TEXTURE_FORMAT Fmt : {TEX_FORMAT_RG8_B8G8_UNORM, TEX_FORMAT_G8R8_G8B8_UNORM})
+    {
+        Desc.Format = Fmt;
+
+        Props = GetMipLevelProperties(Desc, 1);
+        EXPECT_EQ(Props.LogicalWidth, 64u);
+        EXPECT_EQ(Props.LogicalHeight, 47u);
+        EXPECT_EQ(Props.StorageWidth, 64u);
+        EXPECT_EQ(Props.StorageHeight, 47u);
+        EXPECT_EQ(Props.Depth, 1u);
+        EXPECT_EQ(Props.RowSize, 128u);
+        EXPECT_EQ(Props.DepthSliceSize, 6016u);
+        EXPECT_EQ(Props.MipSize, 6016u);
+
+        Props = GetMipLevelProperties(Desc, 7);
+        EXPECT_EQ(Props.LogicalWidth, 1u);
+        EXPECT_EQ(Props.LogicalHeight, 1u);
+        EXPECT_EQ(Props.StorageWidth, 2u);
+        EXPECT_EQ(Props.StorageHeight, 1u);
+        EXPECT_EQ(Props.Depth, 1u);
+        EXPECT_EQ(Props.RowSize, 4u);
+        EXPECT_EQ(Props.DepthSliceSize, 4u);
+        EXPECT_EQ(Props.MipSize, 4u);
+    }
+
     Desc.Type      = RESOURCE_DIM_TEX_2D_ARRAY;
     Desc.Width     = 128;
     Desc.Height    = 95;
@@ -1190,6 +1224,25 @@ TEST(GraphicsAccessories_GraphicsAccessories, GetStandardSparseTextureProperties
     EXPECT_EQ(Props.FirstMipInTail, 3u);
     EXPECT_EQ(Props.TileSize[0], 256u);
     EXPECT_EQ(Props.TileSize[1], 256u);
+    EXPECT_EQ(Props.TileSize[2], 1u);
+    EXPECT_EQ(Props.BlockSize, BlockSize);
+    EXPECT_EQ(Props.Flags, SPARSE_TEXTURE_FLAG_NONE);
+
+    Desc.Type        = RESOURCE_DIM_TEX_2D;
+    Desc.Width       = 1024;
+    Desc.Height      = 1024;
+    Desc.Format      = TEX_FORMAT_RG8_B8G8_UNORM; // 32 bits for 2x1 block
+    Desc.MipLevels   = 11;
+    Desc.SampleCount = 1;
+
+    Props = GetStandardSparseTextureProperties(Desc);
+    EXPECT_EQ(Props.AddressSpaceSize, 43 * BlockSize);
+    EXPECT_EQ(Props.MipTailOffset, 42 * BlockSize);
+    EXPECT_EQ(Props.MipTailStride, 0u);
+    EXPECT_EQ(Props.MipTailSize, BlockSize);
+    EXPECT_EQ(Props.FirstMipInTail, 3u);
+    EXPECT_EQ(Props.TileSize[0], 256u);
+    EXPECT_EQ(Props.TileSize[1], 128u);
     EXPECT_EQ(Props.TileSize[2], 1u);
     EXPECT_EQ(Props.BlockSize, BlockSize);
     EXPECT_EQ(Props.Flags, SPARSE_TEXTURE_FLAG_NONE);
