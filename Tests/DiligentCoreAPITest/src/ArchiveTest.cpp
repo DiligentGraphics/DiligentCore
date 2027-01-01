@@ -25,11 +25,14 @@
  */
 
 #include <array>
+#include <cstring>
 #include <unordered_set>
 
 #include "GPUTestingEnvironment.hpp"
 #include "TestingSwapChainBase.hpp"
 
+#include "DataBlobImpl.hpp"
+#include "MemoryFileStream.hpp"
 #include "GraphicsAccessories.hpp"
 #include "Dearchiver.h"
 #include "SerializedPipelineState.h"
@@ -762,7 +765,42 @@ void RenderGraphicsPSOTestImage(IDeviceContext*         pContext,
     pContext->EndRenderPass();
 }
 
-void TestGraphicsPipeline(PSO_ARCHIVE_FLAGS ArchiveFlags, bool CompileAsync = false)
+void SerializeShaderArchive(IArchiver*                pArchiver,
+                            ARCHIVE_COMPRESSION_MODE  CompressionMode,
+                            RefCntAutoPtr<IDataBlob>& pArchive)
+{
+    RefCntAutoPtr<IDataBlob> pUncompressed;
+    if (CompressionMode != ARCHIVE_COMPRESSION_MODE_NONE)
+    {
+        ASSERT_TRUE(pArchiver->SerializeToBlob(ContentVersion, &pUncompressed));
+        ASSERT_NE(pUncompressed, nullptr);
+    }
+
+    ASSERT_TRUE(pArchiver->SerializeToBlob(ContentVersion, &pArchive, CompressionMode));
+    ASSERT_NE(pArchive, nullptr);
+
+    if (pUncompressed)
+    {
+        EXPECT_LT(pArchive->GetSize(), pUncompressed->GetSize());
+
+        RefCntAutoPtr<DataBlobImpl>     pStreamData = DataBlobImpl::Create();
+        RefCntAutoPtr<MemoryFileStream> pStream     = MemoryFileStream::Create(pStreamData);
+        ASSERT_TRUE(pArchiver->SerializeToStream(ContentVersion, pStream, CompressionMode));
+        ASSERT_EQ(pStreamData->GetSize(), pArchive->GetSize());
+        EXPECT_EQ(std::memcmp(pStreamData->GetConstDataPtr(), pArchive->GetConstDataPtr(), pArchive->GetSize()), 0);
+
+        // Compressing an archive must leave the original shader records intact.
+        RefCntAutoPtr<IDataBlob> pUncompressedAgain;
+        ASSERT_TRUE(pArchiver->SerializeToBlob(ContentVersion, &pUncompressedAgain));
+        ASSERT_NE(pUncompressedAgain, nullptr);
+        ASSERT_EQ(pUncompressedAgain->GetSize(), pUncompressed->GetSize());
+        EXPECT_EQ(std::memcmp(pUncompressedAgain->GetConstDataPtr(), pUncompressed->GetConstDataPtr(), pUncompressed->GetSize()), 0);
+    }
+}
+
+void TestGraphicsPipeline(PSO_ARCHIVE_FLAGS        ArchiveFlags,
+                          bool                     CompileAsync    = false,
+                          ARCHIVE_COMPRESSION_MODE CompressionMode = ARCHIVE_COMPRESSION_MODE_NONE)
 {
     GPUTestingEnvironment* pEnv             = GPUTestingEnvironment::GetInstance();
     IRenderDevice*         pDevice          = pEnv->GetDevice();
@@ -1011,11 +1049,10 @@ void TestGraphicsPipeline(PSO_ARCHIVE_FLAGS ArchiveFlags, bool CompileAsync = fa
         }
 
         RefCntAutoPtr<IDataBlob> pArchive;
-        pArchiver->SerializeToBlob(ContentVersion, &pArchive);
-        ASSERT_NE(pArchive, nullptr);
+        ASSERT_NO_FATAL_FAILURE(SerializeShaderArchive(pArchiver, CompressionMode, pArchive));
 
         EXPECT_TRUE(pArchiverFactory->PrintArchiveContent(pArchive));
-        pDearchiver->LoadArchive(pArchive, ContentVersion);
+        ASSERT_TRUE(pDearchiver->LoadArchive(pArchive, ContentVersion));
     }
 
     // Unpack Render pass
@@ -1209,7 +1246,13 @@ TEST(ArchiveTest, GraphicsPipeline_Async)
     TestGraphicsPipeline(PSO_ARCHIVE_FLAG_NONE, /*CompileAsync = */ true);
 }
 
-void ArchiveGraphicsShaders(bool CompileAsync)
+// Render with an asynchronously compiled pipeline unpacked from a compressed archive.
+TEST(ArchiveTest, GraphicsPipeline_CompressedShaders_Async)
+{
+    TestGraphicsPipeline(PSO_ARCHIVE_FLAG_NONE, /*CompileAsync = */ true, ARCHIVE_COMPRESSION_MODE_HIGH);
+}
+
+void ArchiveGraphicsShaders(bool CompileAsync, ARCHIVE_COMPRESSION_MODE CompressionMode = ARCHIVE_COMPRESSION_MODE_NONE)
 {
     GPUTestingEnvironment* pEnv             = GPUTestingEnvironment::GetInstance();
     IRenderDevice*         pDevice          = pEnv->GetDevice();
@@ -1233,6 +1276,7 @@ void ArchiveGraphicsShaders(bool CompileAsync)
     RefCntAutoPtr<IArchiver> pArchiver;
     pArchiverFactory->CreateArchiver(pSerializationDevice, &pArchiver);
     ASSERT_NE(pArchiver, nullptr);
+    EXPECT_TRUE(pArchiver->IsEmpty());
 
     ShaderCreateInfo VertexShaderCI;
     ShaderCreateInfo PixelShaderCI;
@@ -1252,23 +1296,25 @@ void ArchiveGraphicsShaders(bool CompileAsync)
     EXPECT_TRUE(pArchiver->AddShader(pSerializedPS));
     EXPECT_TRUE(pArchiver->AddShader(pSerializedVS2));
     EXPECT_TRUE(pArchiver->AddShader(pSerializedPS2));
+    EXPECT_FALSE(pArchiver->IsEmpty());
 
     EXPECT_EQ(pArchiver->GetShader(VertexShaderCI.Desc.Name), pSerializedVS);
     EXPECT_EQ(pArchiver->GetShader(PixelShaderCI.Desc.Name), pSerializedPS);
     EXPECT_EQ(pArchiver->GetShader("Non-existing shader name"), nullptr);
 
     RefCntAutoPtr<IDataBlob> pArchive;
-    pArchiver->SerializeToBlob(ContentVersion, &pArchive);
-    ASSERT_NE(pArchive, nullptr);
+    ASSERT_NO_FATAL_FAILURE(SerializeShaderArchive(pArchiver, CompressionMode, pArchive));
     EXPECT_TRUE(pArchiverFactory->PrintArchiveContent(pArchive));
 
-    pDearchiver->LoadArchive(pArchive, ContentVersion, /*MakeCopy = */ true);
+    EXPECT_FALSE(pArchiver->IsEmpty());
+    pArchiver->Reset();
+    EXPECT_TRUE(pArchiver->IsEmpty());
+
+    ASSERT_TRUE(pDearchiver->LoadArchive(pArchive, ContentVersion, /*MakeCopy = */ true));
     // Clear the archive data to ensure that it is properly copied
     memset(pArchive->GetDataPtr(), 0, pArchive->GetSize());
 
-    auto UnpackShader = [](IRenderDevice* pDevice, IDearchiver* pDearchiver, const ShaderCreateInfo& CI) {
-        RefCntAutoPtr<IShader> pUnpackedShader;
-
+    auto UnpackShader = [&](const ShaderCreateInfo& CI, RefCntAutoPtr<IShader>& pUnpackedShader) {
         ShaderUnpackInfo UnpackInfo;
         UnpackInfo.Name    = CI.Desc.Name;
         UnpackInfo.pDevice = pDevice;
@@ -1278,8 +1324,14 @@ void ArchiveGraphicsShaders(bool CompileAsync)
         EXPECT_EQ(pUnpackedShader->GetDesc(), CI.Desc);
         EXPECT_STREQ(pUnpackedShader->GetDesc().Name, CI.Desc.Name);
     };
-    UnpackShader(pDevice, pDearchiver, VertexShaderCI);
-    UnpackShader(pDevice, pDearchiver, PixelShaderCI);
+    RefCntAutoPtr<IShader> pUnpackedVS, pUnpackedPS;
+    ASSERT_NO_FATAL_FAILURE(UnpackShader(VertexShaderCI, pUnpackedVS));
+    ASSERT_NO_FATAL_FAILURE(UnpackShader(PixelShaderCI, pUnpackedPS));
+
+    // Asynchronous shader creation must retain the shader data after the dearchiver releases the archive.
+    pDearchiver->Reset();
+    EXPECT_EQ(pUnpackedVS->GetStatus(CompileAsync), SHADER_STATUS_READY);
+    EXPECT_EQ(pUnpackedPS->GetStatus(CompileAsync), SHADER_STATUS_READY);
 }
 
 TEST(ArchiveTest, Shaders)
@@ -1290,6 +1342,12 @@ TEST(ArchiveTest, Shaders)
 TEST(ArchiveTest, Shaders_Async)
 {
     ArchiveGraphicsShaders(true);
+}
+
+// Verify that asynchronous shader creation can outlive the compressed archive.
+TEST(ArchiveTest, Shaders_Compressed_Async)
+{
+    ArchiveGraphicsShaders(/*CompileAsync = */ true, ARCHIVE_COMPRESSION_MODE_FAST);
 }
 
 TEST(ArchiveTest, NestedLocalAndSystemIncludesOpenGL)
@@ -1583,6 +1641,7 @@ void TestComputePipeline(PSO_ARCHIVE_FLAGS ArchiveFlags, bool CompileAsync = fal
             pSerializationDevice->CreateComputePipelineState(PSOCreateInfo, ArchiveInfo, &pSerializedPSO);
             ASSERT_NE(pSerializedPSO, nullptr);
             ASSERT_TRUE(pArchiver->AddPipelineState(pSerializedPSO));
+            EXPECT_FALSE(pArchiver->IsEmpty());
             EXPECT_EQ(pArchiver->GetPipelineState(PSOCreateInfo.PSODesc.PipelineType, PSOCreateInfo.PSODesc.Name), pSerializedPSO);
             EXPECT_EQ(pArchiver->GetPipelineState(PIPELINE_TYPE_COMPUTE, "Non-existing PSO name"), nullptr);
 
@@ -1595,7 +1654,9 @@ void TestComputePipeline(PSO_ARCHIVE_FLAGS ArchiveFlags, bool CompileAsync = fal
             if (ArchiveFlags & PSO_ARCHIVE_FLAG_DO_NOT_PACK_SIGNATURES)
             {
                 pArchiver->Reset();
+                EXPECT_TRUE(pArchiver->IsEmpty());
                 ASSERT_TRUE(pArchiver->AddPipelineResourceSignature(pSerializedPRS));
+                EXPECT_FALSE(pArchiver->IsEmpty());
 
                 pArchiver->SerializeToBlob(ContentVersion, &pSignArchive);
                 ASSERT_NE(pSignArchive, nullptr);
@@ -2808,7 +2869,8 @@ TEST(ArchiveTest, MergeArchives)
         EXPECT_TRUE(pArchiver->AddShader(pSerVS));
         EXPECT_TRUE(pArchiver->AddShader(pSerPS));
 
-        pArchiver->SerializeToBlob(ContentVersion, &pShaderArchive2);
+        // Merge uncompressed compute shader data with compressed standalone and patched graphics shaders.
+        ASSERT_TRUE(pArchiver->SerializeToBlob(ContentVersion, &pShaderArchive2, ARCHIVE_COMPRESSION_MODE_HIGH));
         ASSERT_NE(pShaderArchive2, nullptr);
         EXPECT_TRUE(pArchiverFactory->PrintArchiveContent(pShaderArchive2));
 
@@ -2849,7 +2911,7 @@ TEST(ArchiveTest, MergeArchives)
 
         EXPECT_TRUE(pArchiver->AddPipelineState(pSerializedPSO));
 
-        pArchiver->SerializeToBlob(ContentVersion, &pGraphicsArchive);
+        ASSERT_TRUE(pArchiver->SerializeToBlob(ContentVersion, &pGraphicsArchive, ARCHIVE_COMPRESSION_MODE_FAST));
         ASSERT_NE(pGraphicsArchive, nullptr);
         EXPECT_TRUE(pArchiverFactory->PrintArchiveContent(pGraphicsArchive));
     }
@@ -2863,11 +2925,17 @@ TEST(ArchiveTest, MergeArchives)
     }
 
     {
-        // Duplicate resources should be silently ignored
-        RefCntAutoPtr<IDataBlob> pArchive2;
+        // Compare against the same archive reserialized alone since resource order can affect padding.
         const IDataBlob*         ppArchives[] = {pArchive, pPRSArchive1, pPRSArchive2, pShaderArchive1, pShaderArchive2, pGraphicsArchive};
-        pArchiverFactory->MergeArchives(ppArchives, _countof(ppArchives), &pArchive2);
-        EXPECT_NE(pArchive2, nullptr);
+        RefCntAutoPtr<IDataBlob> pSingle;
+        ASSERT_TRUE(pArchiverFactory->MergeArchives(ppArchives, 1, &pSingle));
+        ASSERT_NE(pSingle, nullptr);
+
+        // Merging the original inputs again must not append unreachable shader records.
+        RefCntAutoPtr<IDataBlob> pArchive2;
+        ASSERT_TRUE(pArchiverFactory->MergeArchives(ppArchives, _countof(ppArchives), &pArchive2));
+        ASSERT_NE(pArchive2, nullptr);
+        EXPECT_EQ(pArchive2->GetSize(), pSingle->GetSize());
     }
 
     pPRSArchive1.Release();
@@ -2876,7 +2944,7 @@ TEST(ArchiveTest, MergeArchives)
     pShaderArchive2.Release();
     pGraphicsArchive.Release();
 
-    pDearchiver->LoadArchive(pArchive, ContentVersion);
+    ASSERT_TRUE(pDearchiver->LoadArchive(pArchive, ContentVersion));
 
     UnpackPRS(pArchive, PRS1Name, PRS2Name, pRefPRS_1, pRefPRS_2);
 
@@ -2889,6 +2957,7 @@ TEST(ArchiveTest, MergeArchives)
 
         pDearchiver->UnpackShader(UnpackInfo, &pUnpackedShader);
         ASSERT_NE(pUnpackedShader, nullptr);
+        EXPECT_EQ(pUnpackedShader->GetStatus(), SHADER_STATUS_READY);
         EXPECT_EQ(pUnpackedShader->GetDesc(), CI.Desc);
         EXPECT_STREQ(pUnpackedShader->GetDesc().Name, CI.Desc.Name);
     };
@@ -2906,6 +2975,7 @@ TEST(ArchiveTest, MergeArchives)
         RefCntAutoPtr<IPipelineState> pUnpackedPSO;
         pDearchiver->UnpackPipelineState(UnpackInfo, &pUnpackedPSO);
         ASSERT_NE(pUnpackedPSO, nullptr);
+        EXPECT_EQ(pUnpackedPSO->GetStatus(), PIPELINE_STATE_STATUS_READY);
         EXPECT_EQ(pUnpackedPSO->GetDesc(), PSOCreateInfo.PSODesc);
     }
 }

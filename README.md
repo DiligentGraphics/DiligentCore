@@ -739,6 +739,7 @@ This project has some third-party dependencies, each of which may have independe
 * [DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler): LLVM/Clang-based DirectX Shader Compiler ([LLVM Release License](https://github.com/DiligentGraphics/DiligentCore/blob/master/ThirdParty/DirectXShaderCompiler/LICENSE.TXT)).
 * [DXBCChecksum](ThirdParty/GPUOpenShaderUtils): DXBC Checksum computation algorithm by AMD Developer Tools Team ([MIT lincesne](ThirdParty/GPUOpenShaderUtils/License.txt)).
 * [xxHash](https://github.com/Cyan4973/xxHash): Extremely fast non-cryptographic hash algorithm ([2-Clause BSD License](https://github.com/DiligentGraphics/xxHash/blob/dev/LICENSE)).
+* [LZ4](https://github.com/lz4/lz4): Lossless data compression library. Diligent Engine uses only the files from the `lib/` directory ([2-Clause BSD License](https://github.com/lz4/lz4/blob/v1.12.0/lib/LICENSE)).
 
 <a name="contributing"></a>
 # Contributing

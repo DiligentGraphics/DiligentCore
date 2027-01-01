@@ -29,6 +29,7 @@
 #include "GenerateMipsHelperWebGPU.hpp"
 
 #include "DeviceContextWebGPUImpl.hpp"
+#include "QueryManagerWebGPU.hpp"
 #include "RenderDeviceWebGPUImpl.hpp"
 #include "TextureWebGPUImpl.hpp"
 #include "TextureViewWebGPUImpl.hpp"
@@ -717,6 +718,7 @@ void GenerateMipsHelperWebGPU::GenerateMips(WGPUCommandEncoder wgpuCmdEncoder, D
             WGPURenderPassDescriptor wgpuRenderPassDesc{};
             wgpuRenderPassDesc.colorAttachmentCount = _countof(wgpuColorAttachments);
             wgpuRenderPassDesc.colorAttachments     = wgpuColorAttachments;
+            wgpuRenderPassDesc.timestampWrites      = pDeviceContext->GetQueryManager().BeginPass();
 
             WebGPURenderPassEncoderWrapper wgpuRenderPassEncoder{wgpuCommandEncoderBeginRenderPass(wgpuCmdEncoder, &wgpuRenderPassDesc)};
             auto& [Pipeline, LayoutGroup] = GetRenderPipelineAndGroupLayout(ViewDesc.Format);

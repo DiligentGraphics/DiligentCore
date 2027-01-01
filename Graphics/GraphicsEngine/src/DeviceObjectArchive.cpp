@@ -29,6 +29,9 @@
 #include <algorithm>
 #include <sstream>
 
+#include <lz4.h>
+#include <lz4hc.h>
+
 #include "Shader.h"
 #include "EngineMemory.h"
 #include "DataBlobImpl.hpp"
@@ -83,7 +86,7 @@ struct ArchiveSerializer
 
     using ArchiveHeader = DeviceObjectArchive::ArchiveHeader;
     using ResourceData  = DeviceObjectArchive::ResourceData;
-    using ShadersVector = std::vector<SerializedData>;
+    using ShadersVector = std::vector<DeviceObjectArchive::ShaderData>;
 
     bool SerializeHeader(ConstQual<ArchiveHeader>& Header) const
     {
@@ -106,42 +109,80 @@ struct ArchiveSerializer
         return true;
     }
 
-    bool SerializeShaders(ConstQual<ShadersVector>& Shaders) const;
+    bool SerializeShaders(ConstQual<ShadersVector>& Shaders) const
+    {
+        Uint32 NumShaders = static_cast<Uint32>(Shaders.size());
+        if (!Ser(NumShaders))
+            return false;
+
+        if constexpr (Mode == SerializerMode::Read)
+        {
+            Shaders.resize(NumShaders);
+        }
+
+        for (auto& Shader : Shaders)
+        {
+            if (!Ser(Shader.UncompressedSize) || !Ser.Serialize(Shader.Data))
+                return false;
+        }
+        return true;
+    }
 };
 
-template <SerializerMode Mode>
-bool ArchiveSerializer<Mode>::SerializeShaders(ConstQual<ShadersVector>& Shaders) const
+bool CompressShader(const DeviceObjectArchive::ShaderData& Shader,
+                    ARCHIVE_COMPRESSION_MODE               Mode,
+                    std::vector<char>&                     Scratch,
+                    DeviceObjectArchive::ShaderData&       Result)
 {
-    static_assert(Mode == SerializerMode::Measure || Mode == SerializerMode::Write, "Measure or Write mode is expected.");
+    // Borrow the original record if it is already compressed or would not shrink.
+    Result.Data             = SerializedData{Shader.Data.Ptr(), Shader.Data.Size()};
+    Result.UncompressedSize = Shader.UncompressedSize;
+    if (Shader.UncompressedSize != 0)
+        return true;
 
-    Uint32 NumShaders = static_cast<Uint32>(Shaders.size());
-    if (!Ser(NumShaders))
+    ShaderCreateInfo                 CI;
+    Serializer<SerializerMode::Read> Reader{Shader.Data};
+    if (!ShaderSerializer<SerializerMode::Read>::SerializeCI(Reader, CI) || !Reader.IsEnded())
         return false;
 
-    for (const auto& Shader : Shaders)
+    const bool   IsBytecode = CI.ByteCode != nullptr;
+    const size_t Size       = IsBytecode ? CI.ByteCodeSize : CI.SourceLength;
+    if (Size == 0 || Size > LZ4_MAX_INPUT_SIZE)
+        return true;
+
+    const char* const pData   = IsBytecode ? static_cast<const char*>(CI.ByteCode) : CI.Source;
+    const int         SrcSize = static_cast<int>(Size);
+    const int         Bound   = LZ4_compressBound(SrcSize);
+    if (Scratch.size() < static_cast<size_t>(Bound))
     {
-        if (!Ser.Serialize(Shader))
-            return false;
+        Scratch.resize(Bound);
     }
 
-    return true;
-}
+    const int CompressedSize = Mode == ARCHIVE_COMPRESSION_MODE_HIGH ?
+        LZ4_compress_HC(pData, Scratch.data(), SrcSize, Bound, LZ4HC_CLEVEL_DEFAULT) :
+        LZ4_compress_default(pData, Scratch.data(), SrcSize, Bound);
+    if (CompressedSize <= 0 || CompressedSize >= SrcSize)
+        return true;
 
-template <>
-bool ArchiveSerializer<SerializerMode::Read>::SerializeShaders(ShadersVector& Shaders) const
-{
-    Uint32 NumShaders = 0;
-    if (!Ser(NumShaders))
+    if (IsBytecode)
+    {
+        CI.ByteCode     = Scratch.data();
+        CI.ByteCodeSize = CompressedSize;
+    }
+    else
+    {
+        CI.Source       = Scratch.data();
+        CI.SourceLength = CompressedSize;
+    }
+
+    Serializer<SerializerMode::Measure> Measurer;
+    if (!ShaderSerializer<SerializerMode::Measure>::SerializeCI(Measurer, CI))
         return false;
 
-    Shaders.resize(NumShaders);
-    for (auto& Shader : Shaders)
-    {
-        if (!Ser.Serialize(Shader))
-            return false;
-    }
-
-    return true;
+    Result.Data             = Measurer.AllocateData(GetRawAllocator());
+    Result.UncompressedSize = static_cast<Uint32>(Size);
+    Serializer<SerializerMode::Write> Writer{Result.Data};
+    return ShaderSerializer<SerializerMode::Write>::SerializeCI(Writer, CI) && Writer.IsEnded();
 }
 
 } // namespace
@@ -227,7 +268,7 @@ bool DeviceObjectArchive::Deserialize(const CreateInfo& CI) noexcept
         CHECK_ARCHIVE(ArchiveReader.SerializeResourceData(ResData), "Failed to read data of resource '", Name, "'.");
     }
 
-    for (std::vector<SerializedData>& Shaders : m_DeviceShaders)
+    for (std::vector<ShaderData>& Shaders : m_DeviceShaders)
     {
         CHECK_ARCHIVE(ArchiveReader.SerializeShaders(Shaders), "Failed to read shader data from the device object archive.");
     }
@@ -236,7 +277,7 @@ bool DeviceObjectArchive::Deserialize(const CreateInfo& CI) noexcept
     return true;
 }
 
-void DeviceObjectArchive::Serialize(IDataBlob** ppDataBlob) const
+void DeviceObjectArchive::Serialize(IDataBlob** ppDataBlob, ARCHIVE_COMPRESSION_MODE CompressionMode) const
 {
     if (ppDataBlob == nullptr)
     {
@@ -245,7 +286,35 @@ void DeviceObjectArchive::Serialize(IDataBlob** ppDataBlob) const
     }
     DEV_CHECK_ERR(*ppDataBlob == nullptr, "Data blob object must be null");
 
-    auto SerializeThis = [this](auto& Ser) {
+    if (CompressionMode > ARCHIVE_COMPRESSION_MODE_HIGH)
+    {
+        LOG_ERROR_MESSAGE("Invalid archive compression mode.");
+        return;
+    }
+
+    // Both serialization passes use the same records. Compress each unique shader
+    // once per export and borrow the original bytes for records that did not shrink.
+    decltype(m_DeviceShaders) CompressedShaders;
+    if (CompressionMode != ARCHIVE_COMPRESSION_MODE_NONE)
+    {
+        std::vector<char> Scratch;
+        for (size_t Dev = 0; Dev < m_DeviceShaders.size(); ++Dev)
+        {
+            std::vector<ShaderData>& DstShaders = CompressedShaders[Dev];
+            DstShaders.reserve(m_DeviceShaders[Dev].size());
+            for (const ShaderData& Shader : m_DeviceShaders[Dev])
+            {
+                if (!CompressShader(Shader, CompressionMode, Scratch, DstShaders.emplace_back()))
+                {
+                    LOG_ERROR_MESSAGE("Failed to serialize shader for archive compression.");
+                    return;
+                }
+            }
+        }
+    }
+
+    const auto& DeviceShaders = CompressionMode == ARCHIVE_COMPRESSION_MODE_NONE ? m_DeviceShaders : CompressedShaders;
+    auto        SerializeThis = [this, &DeviceShaders](auto& Ser) {
         constexpr auto SerMode    = std::remove_reference<decltype(Ser)>::type::GetMode();
         const auto     ArchiveSer = ArchiveSerializer<SerMode>{Ser};
 
@@ -271,7 +340,7 @@ void DeviceObjectArchive::Serialize(IDataBlob** ppDataBlob) const
             VERIFY(res, "Failed to serialize resource data");
         }
 
-        for (const std::vector<SerializedData>& Shaders : m_DeviceShaders)
+        for (const std::vector<ShaderData>& Shaders : DeviceShaders)
         {
             res = ArchiveSer.SerializeShaders(Shaders);
             VERIFY(res, "Failed to serialize shaders");
@@ -361,6 +430,62 @@ const SerializedData& DeviceObjectArchive::GetDeviceSpecificData(ResourceType Ty
     }
     VERIFY_EXPR(SafeStrEqual(Name, it->first.GetName()));
     return it->second.DeviceSpecific[static_cast<size_t>(DevType)];
+}
+
+bool DeviceObjectArchive::GetShaderCreateInfo(DeviceType Type, size_t Idx, ShaderCreateInfo& CI, SerializedData& DecompressionBuffer) const
+{
+    const std::vector<ShaderData>& Shaders = m_DeviceShaders[static_cast<size_t>(Type)];
+    if (Idx >= Shaders.size() || !Shaders[Idx].Data)
+        return false;
+
+    // SerializeCI only populates the active payload pointer. CI may be reused across shaders.
+    CI.Source   = nullptr;
+    CI.ByteCode = nullptr;
+    Serializer<SerializerMode::Read> Reader{Shaders[Idx].Data};
+    if (!ShaderSerializer<SerializerMode::Read>::SerializeCI(Reader, CI) || !Reader.IsEnded())
+    {
+        LOG_ERROR_MESSAGE("Failed to deserialize shader create info. Archive file may be corrupted or invalid.");
+        return false;
+    }
+
+    const Uint32 UncompressedSize = Shaders[Idx].UncompressedSize;
+    if (UncompressedSize == 0)
+        return true;
+
+    const bool        IsBytecode = CI.ByteCode != nullptr;
+    const char* const pData      = IsBytecode ? static_cast<const char*>(CI.ByteCode) : CI.Source;
+    const size_t      Size       = IsBytecode ? CI.ByteCodeSize : CI.SourceLength;
+    // LZ4 encodes at most 255 bytes per length extension byte. Reject impossible
+    // sizes before allocating a buffer based on the archive's declared size.
+    if (UncompressedSize > LZ4_MAX_INPUT_SIZE || Size >= UncompressedSize || UncompressedSize > Uint64{255} * Size)
+    {
+        LOG_ERROR_MESSAGE("Invalid compressed shader size.");
+        return false;
+    }
+
+    if (DecompressionBuffer.Size() < UncompressedSize)
+    {
+        DecompressionBuffer = SerializedData{UncompressedSize, GetRawAllocator()};
+    }
+
+    const int DecodedSize = LZ4_decompress_safe(pData, DecompressionBuffer.Ptr<char>(), static_cast<int>(Size), static_cast<int>(UncompressedSize));
+    if (DecodedSize != static_cast<int>(UncompressedSize))
+    {
+        LOG_ERROR_MESSAGE("Failed to decompress shader. Archive file may be corrupted or invalid.");
+        return false;
+    }
+
+    if (IsBytecode)
+    {
+        CI.ByteCode     = DecompressionBuffer.Ptr();
+        CI.ByteCodeSize = UncompressedSize;
+    }
+    else
+    {
+        CI.Source       = DecompressionBuffer.Ptr<char>();
+        CI.SourceLength = UncompressedSize;
+    }
+    return true;
 }
 
 std::string DeviceObjectArchive::ToString() const
@@ -467,7 +592,7 @@ std::string DeviceObjectArchive::ToString() const
     //       [1] 'Test PS' 7380 bytes
     {
         bool HasShaders = false;
-        for (const std::vector<SerializedData>& Shaders : m_DeviceShaders)
+        for (const std::vector<ShaderData>& Shaders : m_DeviceShaders)
         {
             if (!Shaders.empty())
                 HasShaders = true;
@@ -482,7 +607,7 @@ std::string DeviceObjectArchive::ToString() const
 
             for (Uint32 dev = 0; dev < m_DeviceShaders.size(); ++dev)
             {
-                const std::vector<SerializedData>& Shaders = m_DeviceShaders[dev];
+                const std::vector<ShaderData>& Shaders = m_DeviceShaders[dev];
                 if (Shaders.empty())
                     continue;
                 Output << Ident1 << ArchiveDeviceTypeToString(dev) << '(' << Shaders.size() << ")\n";
@@ -493,16 +618,20 @@ std::string DeviceObjectArchive::ToString() const
 
                 size_t MaxSize    = 0;
                 size_t MaxNameLen = 0;
-                for (const SerializedData& ShaderData : Shaders)
+                for (const ShaderData& Shader : Shaders)
                 {
-                    MaxSize = std::max(MaxSize, ShaderData.Size());
+                    MaxSize = std::max(MaxSize, Shader.Data.Size());
 
                     ShaderCreateInfo                 ShaderCI;
-                    Serializer<SerializerMode::Read> ShaderSer{ShaderData};
+                    Serializer<SerializerMode::Read> ShaderSer{Shader.Data};
                     if (ShaderSerializer<SerializerMode::Read>::SerializeCI(ShaderSer, ShaderCI))
+                    {
                         ShaderNames.emplace_back(std::string{'\''} + ShaderCI.Desc.Name + '\'');
+                    }
                     else
+                    {
                         ShaderNames.emplace_back("<Deserialization error>");
+                    }
                     MaxNameLen = std::max(MaxNameLen, ShaderNames.back().size());
                 }
 
@@ -512,7 +641,7 @@ std::string DeviceObjectArchive::ToString() const
                 {
                     Output << Ident2 << '[' << std::setw(static_cast<int>(IdxFieldW)) << std::right << idx << "] "
                            << std::setw(static_cast<int>(MaxNameLen)) << std::left << ShaderNames[idx] << ' '
-                           << std::setw(static_cast<int>(SizeFieldW)) << std::right << Shaders[idx].Size() << " bytes\n";
+                           << std::setw(static_cast<int>(SizeFieldW)) << std::right << Shaders[idx].Data.Size() << " bytes\n";
                     // ....[0] 'Test VS' 4020 bytes
                 }
             }
@@ -553,124 +682,170 @@ void DeviceObjectArchive::AppendDeviceData(const DeviceObjectArchive& Src, Devic
     const auto& SrcShaders = Src.m_DeviceShaders[static_cast<size_t>(Dev)];
     auto&       DstShaders = m_DeviceShaders[static_cast<size_t>(Dev)];
     DstShaders.clear();
-    for (const SerializedData& SrcShader : SrcShaders)
+    for (const ShaderData& SrcShader : SrcShaders)
+    {
         DstShaders.emplace_back(SrcShader.MakeCopy(Allocator));
+    }
 }
+
+namespace
+{
+
+struct ShaderReferences
+{
+    SerializedData&                       DeviceData;
+    DeviceObjectArchive::ShaderIndexArray Indices;
+    bool                                  IsStandalone;
+};
+using DeviceShaderReferences = std::array<std::vector<ShaderReferences>, static_cast<size_t>(DeviceObjectArchive::DeviceType::Count)>;
+
+void CollectShaderReferences(DeviceObjectArchive::ResourceType  Type,
+                             DeviceObjectArchive::ResourceData& Resource,
+                             DeviceShaderReferences&            References,
+                             DynamicLinearAllocator&            Allocator)
+{
+    using ResourceType = DeviceObjectArchive::ResourceType;
+    static_assert(static_cast<size_t>(ResourceType::Count) == 8, "Did you add a new resource type? You may need to handle it here.");
+
+    const bool IsStandalone = Type == ResourceType::StandaloneShader;
+    const bool IsPipeline =
+        (Type == ResourceType::GraphicsPipeline ||
+         Type == ResourceType::ComputePipeline ||
+         Type == ResourceType::RayTracingPipeline ||
+         Type == ResourceType::TilePipeline);
+    if (!IsStandalone && !IsPipeline)
+        return;
+
+    for (size_t i = 0; i < References.size(); ++i)
+    {
+        SerializedData& DeviceData = Resource.DeviceSpecific[i];
+        if (!DeviceData)
+            continue;
+
+        DeviceObjectArchive::ShaderIndexArray Indices;
+        Serializer<SerializerMode::Read>      Reader{DeviceData};
+        if (IsStandalone)
+        {
+            Uint32* pIndex = Allocator.Construct<Uint32>();
+            if (!Reader(*pIndex))
+                LOG_ERROR_AND_THROW("Failed to deserialize standalone shader index. Archive file may be corrupted or invalid.");
+            Indices = {pIndex, 1};
+        }
+        else if (!PSOSerializer<SerializerMode::Read>::SerializeShaderIndices(Reader, Indices, &Allocator))
+        {
+            LOG_ERROR_AND_THROW("Failed to deserialize PSO shader indices. Archive file may be corrupted or invalid.");
+        }
+        VERIFY_EXPR(Reader.IsEnded());
+        if (Indices.Count != 0)
+            References[i].push_back({DeviceData, Indices, IsStandalone});
+    }
+}
+
+std::vector<Uint32> CopyReferencedShaders(const std::vector<ShaderReferences>&                References,
+                                          const std::vector<DeviceObjectArchive::ShaderData>& SrcShaders,
+                                          std::vector<DeviceObjectArchive::ShaderData>&       DstShaders)
+{
+    constexpr Uint32    Unused     = ~0u;
+    constexpr Uint32    Referenced = 0;
+    std::vector<Uint32> IndexMap(SrcShaders.size(), Unused);
+    for (const ShaderReferences& Ref : References)
+    {
+        for (Uint32 j = 0; j < Ref.Indices.Count; ++j)
+        {
+            const Uint32 Idx = Ref.Indices.pIndices[j];
+            if (Idx >= SrcShaders.size())
+                LOG_ERROR_AND_THROW("Shader index is out of range. Archive file may be corrupted or invalid.");
+            IndexMap[Idx] = Referenced;
+        }
+    }
+
+    // Keep source order so that merging into an empty archive preserves the
+    // indices used to compare duplicate resources.
+    IMemoryAllocator& Allocator = GetRawAllocator();
+    DstShaders.reserve(DstShaders.size() + std::count(IndexMap.begin(), IndexMap.end(), Referenced));
+    for (size_t i = 0; i < SrcShaders.size(); ++i)
+    {
+        if (IndexMap[i] == Unused)
+            continue;
+
+        IndexMap[i] = StaticCast<Uint32>(DstShaders.size());
+        DstShaders.emplace_back(SrcShaders[i].MakeCopy(Allocator));
+    }
+    return IndexMap;
+}
+
+void RemapShaderIndices(const std::vector<ShaderReferences>& References,
+                        const std::vector<Uint32>&           IndexMap)
+{
+    std::vector<Uint32> NewIndices;
+    for (const ShaderReferences& Ref : References)
+    {
+        Serializer<SerializerMode::Write> Writer{Ref.DeviceData};
+        if (Ref.IsStandalone)
+        {
+            Writer(IndexMap[Ref.Indices.pIndices[0]]);
+        }
+        else
+        {
+            NewIndices.resize(Ref.Indices.Count);
+            for (Uint32 j = 0; j < Ref.Indices.Count; ++j)
+                NewIndices[j] = IndexMap[Ref.Indices.pIndices[j]];
+
+            PSOSerializer<SerializerMode::Write>::SerializeShaderIndices(Writer, {NewIndices.data(), Ref.Indices.Count}, nullptr);
+        }
+        VERIFY_EXPR(Writer.IsEnded());
+    }
+}
+
+} // namespace
 
 void DeviceObjectArchive::Merge(const DeviceObjectArchive& Src) noexcept(false)
 {
     if (m_ContentVersion != Src.m_ContentVersion)
         LOG_WARNING_MESSAGE("Merging archives with different content versions (", m_ContentVersion, " and ", Src.m_ContentVersion, ").");
 
-    static_assert(static_cast<size_t>(ResourceType::Count) == 8, "Did you add a new resource type? You may need to handle it here.");
-
     IMemoryAllocator&      Allocator = GetRawAllocator();
-    DynamicLinearAllocator DynAllocator{Allocator, 512};
+    DynamicLinearAllocator DynAllocator{Allocator};
+    DeviceShaderReferences References;
 
-    // Copy shaders
-    std::array<Uint32, static_cast<size_t>(DeviceType::Count)> ShaderBaseIndices{};
-    for (size_t i = 0; i < m_DeviceShaders.size(); ++i)
-    {
-        const auto& SrcShaders = Src.m_DeviceShaders[i];
-        auto&       DstShaders = m_DeviceShaders[i];
-        ShaderBaseIndices[i]   = static_cast<Uint32>(DstShaders.size());
-        if (SrcShaders.empty())
-            continue;
-        DstShaders.reserve(DstShaders.size() + SrcShaders.size());
-        for (const SerializedData& SrcShader : SrcShaders)
-            DstShaders.emplace_back(SrcShader.MakeCopy(Allocator));
-    }
-
-    // Copy named resources
-    for (auto& src_res_it : Src.m_NamedResources)
+    for (const auto& src_res_it : Src.m_NamedResources)
     {
         const ResourceType ResType = src_res_it.first.GetType();
         const char*        ResName = src_res_it.first.GetName();
 
-        auto it_inserted = m_NamedResources.emplace(NamedResourceKey{ResType, ResName, /*CopyName = */ true}, src_res_it.second.MakeCopy(Allocator));
+        auto it_inserted = m_NamedResources.try_emplace(NamedResourceKey{ResType, ResName, /*CopyName = */ true});
         if (!it_inserted.second)
         {
-            // Silently skip duplicate resources
             if (it_inserted.first->second != src_res_it.second)
                 LOG_WARNING_MESSAGE("Failed to copy resource '", ResName, "': resource with the same name already exists.");
 
             continue;
         }
 
-        const auto IsStandaloneShader = (ResType == ResourceType::StandaloneShader);
-        const bool IsPipeline =
-            (ResType == ResourceType::GraphicsPipeline ||
-             ResType == ResourceType::ComputePipeline ||
-             ResType == ResourceType::RayTracingPipeline ||
-             ResType == ResourceType::TilePipeline);
+        ResourceData& DstResource = it_inserted.first->second;
+        DstResource               = src_res_it.second.MakeCopy(Allocator);
+        CollectShaderReferences(ResType, DstResource, References, DynAllocator);
+    }
 
-        // Update shader indices
-        if (IsStandaloneShader || IsPipeline)
-        {
-            for (size_t i = 0; i < static_cast<size_t>(DeviceType::Count); ++i)
-            {
-                const Uint32 BaseIdx = ShaderBaseIndices[i];
+    for (size_t i = 0; i < References.size(); ++i)
+    {
+        if (References[i].empty())
+            continue;
 
-                SerializedData& DeviceData = it_inserted.first->second.DeviceSpecific[i];
-                if (!DeviceData)
-                    continue;
-
-                if (IsStandaloneShader)
-                {
-                    // For shaders, device-specific data is the serialized shader bytecode index
-                    Uint32 ShaderIndex = 0;
-                    {
-                        Serializer<SerializerMode::Read> Ser{DeviceData};
-                        if (!Ser(ShaderIndex))
-                            LOG_ERROR_AND_THROW("Failed to deserialize standalone shader index. Archive file may be corrupted or invalid.");
-                        VERIFY(Ser.IsEnded(), "No other data besides the shader index is expected");
-                    }
-
-                    ShaderIndex += BaseIdx;
-
-                    {
-                        Serializer<SerializerMode::Write> Ser{DeviceData};
-                        Ser(ShaderIndex);
-                        VERIFY_EXPR(Ser.IsEnded());
-                    }
-                }
-                else if (IsPipeline)
-                {
-                    // For pipelines, device-specific data is the shader index array
-                    ShaderIndexArray ShaderIndices;
-                    {
-                        Serializer<SerializerMode::Read> Ser{DeviceData};
-                        if (!PSOSerializer<SerializerMode::Read>::SerializeShaderIndices(Ser, ShaderIndices, &DynAllocator))
-                            LOG_ERROR_AND_THROW("Failed to deserialize PSO shader indices. Archive file may be corrupted or invalid.");
-                        VERIFY(Ser.IsEnded(), "No other data besides shader indices is expected");
-                    }
-
-                    std::vector<Uint32> NewIndices{ShaderIndices.pIndices, ShaderIndices.pIndices + ShaderIndices.Count};
-                    for (Uint32& Idx : NewIndices)
-                        Idx += BaseIdx;
-
-                    {
-                        Serializer<SerializerMode::Write> Ser{DeviceData};
-                        PSOSerializer<SerializerMode::Write>::SerializeShaderIndices(Ser, ShaderIndexArray{NewIndices.data(), ShaderIndices.Count}, nullptr);
-                        VERIFY_EXPR(Ser.IsEnded());
-                    }
-                }
-                else
-                {
-                    UNEXPECTED("Unexpected resource type");
-                }
-            }
-        }
+        const auto IndexMap = CopyReferencedShaders(References[i], Src.m_DeviceShaders[i], m_DeviceShaders[i]);
+        RemapShaderIndices(References[i], IndexMap);
     }
 }
 
-void DeviceObjectArchive::Serialize(IFileStream* pStream) const
+void DeviceObjectArchive::Serialize(IFileStream* pStream, ARCHIVE_COMPRESSION_MODE CompressionMode) const
 {
     DEV_CHECK_ERR(pStream != nullptr, "File stream must not be null");
     RefCntAutoPtr<IDataBlob> pDataBlob;
-    Serialize(&pDataBlob);
-    VERIFY_EXPR(pDataBlob);
-    pStream->Write(pDataBlob->GetConstDataPtr(), pDataBlob->GetSize());
+    Serialize(&pDataBlob, CompressionMode);
+    if (pDataBlob)
+    {
+        pStream->Write(pDataBlob->GetConstDataPtr(), pDataBlob->GetSize());
+    }
 }
 
 } // namespace Diligent

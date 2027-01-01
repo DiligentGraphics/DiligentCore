@@ -56,30 +56,32 @@ namespace Diligent
 
 Bool RenderStateCacheImpl::WriteToBlob(Uint32 ContentVersion, IDataBlob** ppBlob)
 {
-    if (ContentVersion == ~0u)
+    const Uint32 LoadedVersion = GetContentVersion();
+
+    // The first archive establishes the content version even if the cache is empty.
+    if (LoadedVersion == ~0u || !m_pArchiver->IsEmpty())
     {
-        ContentVersion = GetContentVersion();
         if (ContentVersion == ~0u)
-            ContentVersion = 0;
+        {
+            ContentVersion = LoadedVersion != ~0u ? LoadedVersion : 0;
+        }
+
+        RefCntAutoPtr<IDataBlob> pNewData;
+        m_pArchiver->SerializeToBlob(ContentVersion, &pNewData, m_CI.CompressionMode);
+        if (!pNewData)
+        {
+            LOG_ERROR_MESSAGE("Failed to serialize render state data");
+            return false;
+        }
+
+        if (!m_pDearchiver->LoadArchive(pNewData, ContentVersion))
+        {
+            LOG_ERROR_MESSAGE("Failed to add new render state data to existing archive");
+            return false;
+        }
+
+        m_pArchiver->Reset();
     }
-
-    // Load new render states from archiver to dearchiver
-
-    RefCntAutoPtr<IDataBlob> pNewData;
-    m_pArchiver->SerializeToBlob(ContentVersion, &pNewData);
-    if (!pNewData)
-    {
-        LOG_ERROR_MESSAGE("Failed to serialize render state data");
-        return false;
-    }
-
-    if (!m_pDearchiver->LoadArchive(pNewData, ContentVersion))
-    {
-        LOG_ERROR_MESSAGE("Failed to add new render state data to existing archive");
-        return false;
-    }
-
-    m_pArchiver->Reset();
 
     return m_pDearchiver->Store(ppBlob);
 }
@@ -337,6 +339,13 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
     constexpr bool IsDebug = false;
 #endif
     UpdateHashWithDeviceAttribs(Hasher, m_pDevice);
+
+    // Vulkan uses the API version to select the SPIR-V target. Hashing it prevents older devices
+    // from reusing unsupported bytecode and avoids duplicating the glslang and DXC target selection
+    // rules here. Pipeline keys already include the compiled bytecode.
+    if (m_DeviceType == RENDER_DEVICE_TYPE_VULKAN)
+        Hasher.Update(m_pDevice->GetDeviceInfo().APIVersion);
+
     if (m_CI.FileHashMode == RENDER_STATE_CACHE_FILE_HASH_MODE_BY_CONTENT)
     {
         UpdateHashWithShaderCreateInfo(Hasher, ShaderCI);
@@ -1041,8 +1050,8 @@ std::string GetRenderStateCacheFilePath(const char* CacheLocation, const char* A
 
 extern "C"
 {
-    void CreateRenderStateCache(const Diligent::RenderStateCacheCreateInfo& CreateInfo,
-                                Diligent::IRenderStateCache**               ppCache)
+    void Diligent_CreateRenderStateCache(const Diligent::RenderStateCacheCreateInfo& CreateInfo,
+                                         Diligent::IRenderStateCache**               ppCache)
     {
         Diligent::CreateRenderStateCache(CreateInfo, ppCache);
     }

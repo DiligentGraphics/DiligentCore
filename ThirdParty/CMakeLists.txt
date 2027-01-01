@@ -165,6 +165,11 @@ endif()
 add_subdirectory(abseil-cpp EXCLUDE_FROM_ALL)
 set_directory_root_folder("abseil-cpp" "DiligentCore/ThirdParty")
 
+# The dearchiver is available even when archive creation is disabled.
+add_subdirectory(lz4)
+set_directory_root_folder("lz4" "DiligentCore/ThirdParty")
+list(APPEND THIRD_PARTY_LIBS Diligent-LZ4)
+
 if (WEBGPU_SUPPORTED)
     add_subdirectory(dawn EXCLUDE_FROM_ALL)
     set_directory_root_folder("dawn" "DiligentCore/ThirdParty/dawn")

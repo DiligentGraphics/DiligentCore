@@ -133,10 +133,6 @@ struct ShaderSerializer
 
     static bool SerializeCI(Serializer<Mode>&            Ser,
                             ConstQual<ShaderCreateInfo>& CI);
-
-private:
-    static bool SerializeBytecodeOrSource(Serializer<Mode>&            Ser,
-                                          ConstQual<ShaderCreateInfo>& CI);
 };
 
 DECL_TRIVIALLY_SERIALIZABLE(BlendStateDesc);

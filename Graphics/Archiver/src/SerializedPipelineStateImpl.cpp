@@ -449,7 +449,10 @@ INSTANTIATE_SERIALIZED_PSO_CTOR(TilePipelineStateCreateInfo);
 INSTANTIATE_SERIALIZED_PSO_CTOR(RayTracingPipelineStateCreateInfo);
 
 SerializedPipelineStateImpl::~SerializedPipelineStateImpl()
-{}
+{
+    // The serialization task writes to m_Data independently of the device pipeline.
+    GetStatus(/*WaitForCompletion = */ true);
+}
 
 void SerializedPipelineStateImpl::SerializeShaderCreateInfo(DeviceType              Type,
                                                             const ShaderCreateInfo& CI)

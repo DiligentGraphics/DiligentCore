@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *  Copyright 2015-2019 Egor Yusov
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
@@ -87,27 +87,25 @@ bool DurationQueryHelper::End(IDeviceContext* pCtx, double& Duration)
 
     DurationQuery& LastQuery = m_PendingQueries.back();
 
-    QueryDataTimestamp StartTimestampData;
-
-    // Do not invalidate the query until we also get end timestamp
-    bool DataAvailable = LastQuery.StartTimestamp->GetData(&StartTimestampData, sizeof(StartTimestampData), false);
-    if (DataAvailable)
+    // Keep the pair pending until both timestamps are available.
+    QueryDataTimestamp Start, End;
+    if (!LastQuery.StartTimestamp->GetData(&Start, sizeof(Start), false) ||
+        !LastQuery.EndTimestamp->GetData(&End, sizeof(End)))
     {
-        QueryDataTimestamp EndTimestampData;
-        DataAvailable = LastQuery.EndTimestamp->GetData(&EndTimestampData, sizeof(EndTimestampData));
-        if (DataAvailable)
-        {
-            LastQuery.StartTimestamp->Invalidate();
-            Duration =
-                static_cast<double>(EndTimestampData.Counter) / static_cast<double>(EndTimestampData.Frequency) -
-                static_cast<double>(StartTimestampData.Counter) / static_cast<double>(StartTimestampData.Frequency);
-        }
-
-        m_AvailableQueries.emplace_back(std::move(LastQuery));
-        m_PendingQueries.pop_back();
+        return false;
     }
 
-    return DataAvailable;
+    LastQuery.StartTimestamp->Invalidate();
+    m_AvailableQueries.emplace_back(std::move(LastQuery));
+    m_PendingQueries.pop_back();
+
+    // A WebGPU submission without a timed pass has no valid timestamp.
+    if (Start.Frequency == 0 || End.Frequency == 0)
+        return false;
+
+    Duration = static_cast<double>(End.Counter) / static_cast<double>(End.Frequency) -
+        static_cast<double>(Start.Counter) / static_cast<double>(Start.Frequency);
+    return true;
 }
 
 } // namespace Diligent

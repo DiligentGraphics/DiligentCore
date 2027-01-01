@@ -32,17 +32,8 @@ try {
     log("Browser:", navigator.userAgent);
     log("CPU count:", navigator.hardwareConcurrency);
 
-    let device;
-    if (config.mode === "wgpu") {
-        const {requestSoftwareDevice} = await import("/webgpu.mjs");
-        device = await requestSoftwareDevice(log);
-        device.addEventListener("uncapturederror", event => fail(event.error));
-        device.lost.then(info => { if (info.reason !== "destroyed") fail(info.message); });
-    }
-
     globalThis.Module = {
         canvas: document.getElementById("canvas"),
-        preinitializedWebGPUDevice: device,
         arguments: config.arguments,
         locateFile: name => new URL("/module/" + name, location.href).href,
         print: log,
@@ -57,6 +48,10 @@ try {
             } catch (error) { fail(error); }
         },
     };
+    if (config.mode === "wgpu") {
+        const {initializeWebGPUTest} = await import("/webgpu.mjs");
+        await initializeWebGPUTest(Module, {log, fail, isReported: () => reported});
+    }
     const script = document.createElement("script");
     script.src = "/module/" + encodeURIComponent(config.module);
     script.onerror = () => fail("Unable to load the test module.");

@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -90,25 +90,29 @@ DILIGENT_BEGIN_INTERFACE(IArchiver, IObject)
 {
     /// Writes archive to a memory blob
 
-    /// \param [in]  ContentVersion - user-provided content version that will be stored in the archive header.
-    /// \param [out] ppBlob         - memory location where a pointer to the data blob will be stored.
+    /// \param [in]  ContentVersion  - user-provided content version that will be stored in the archive header.
+    /// \param [out] ppBlob          - memory location where a pointer to the data blob will be stored.
+    /// \param [in]  CompressionMode - compression applied to each unique shader during export, see Diligent::ARCHIVE_COMPRESSION_MODE.
 
     /// \note
     ///     The method is *not* thread-safe and **must not** be called from multiple threads simultaneously.
     VIRTUAL Bool METHOD(SerializeToBlob)(THIS_
-                                         Uint32      ContentVersion,
-                                         IDataBlob** ppBlob) PURE;
+                                         Uint32                   ContentVersion,
+                                         IDataBlob**              ppBlob,
+                                         ARCHIVE_COMPRESSION_MODE CompressionMode DEFAULT_VALUE(ARCHIVE_COMPRESSION_MODE_NONE)) PURE;
 
     /// Writes archive to a file stream
 
-    /// \param [in]  ContentVersion - user-provided content version that will be stored in the archive header.
-    /// \param [out] pStream        - a pointer to the stream to write the archive to.
+    /// \param [in]  ContentVersion  - user-provided content version that will be stored in the archive header.
+    /// \param [out] pStream         - a pointer to the stream to write the archive to.
+    /// \param [in]  CompressionMode - compression applied to each unique shader during export, see Diligent::ARCHIVE_COMPRESSION_MODE.
 
     /// \note
     ///     The method is *not* thread-safe and **must not** be called from multiple threads simultaneously.
     VIRTUAL Bool METHOD(SerializeToStream)(THIS_
-                                           Uint32       ContentVersion,
-                                           IFileStream* pStream) PURE;
+                                           Uint32                   ContentVersion,
+                                           IFileStream*             pStream,
+                                           ARCHIVE_COMPRESSION_MODE CompressionMode DEFAULT_VALUE(ARCHIVE_COMPRESSION_MODE_NONE)) PURE;
 
     /// Adds a shader to the archive.
 
@@ -195,6 +199,9 @@ DILIGENT_BEGIN_INTERFACE(IArchiver, IObject)
     ///             so the application **must not** call Release() unless it also explicitly calls AddRef().
     VIRTUAL IPipelineResourceSignature* METHOD(GetPipelineResourceSignature)(THIS_
                                                                              const char* PRSName) PURE;
+
+    /// Returns true if the archiver contains no resources.
+    VIRTUAL Bool METHOD(IsEmpty)(THIS) CONST PURE;
 };
 DILIGENT_END_INTERFACE
 
@@ -210,6 +217,7 @@ DILIGENT_END_INTERFACE
 #    define IArchiver_GetShader(This, ...)                    CALL_IFACE_METHOD(Archiver, GetShader,                    This, __VA_ARGS__)
 #    define IArchiver_GetPipelineState(This, ...)             CALL_IFACE_METHOD(Archiver, GetPipelineState,             This, __VA_ARGS__)
 #    define IArchiver_GetPipelineResourceSignature(This, ...) CALL_IFACE_METHOD(Archiver, GetPipelineResourceSignature, This, __VA_ARGS__)
+#    define IArchiver_IsEmpty(This)                           CALL_IFACE_METHOD(Archiver, IsEmpty,                      This)
 
 #endif
 

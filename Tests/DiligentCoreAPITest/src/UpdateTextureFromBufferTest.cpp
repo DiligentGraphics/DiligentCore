@@ -30,6 +30,7 @@
 
 #include "gtest/gtest.h"
 
+#include <cstring>
 #include <vector>
 
 using namespace Diligent;
@@ -379,6 +380,103 @@ TEST(UpdateTextureFromBuffer, Texture3D_RGBA8)
                               128,
                               128,
                               8));
+}
+
+// Check that a dynamic map reserves whole blocks and unmap copies them to the requested mip and offset.
+void CheckDynamicTextureMap(ITexture* pTexture, ITexture* pReadback, Uint32 MipLevel, const Box* pRegion)
+{
+    IDeviceContext*               pContext = GPUTestingEnvironment::GetInstance()->GetDeviceContext();
+    const TextureDesc&            Desc     = pTexture->GetDesc();
+    const TextureFormatAttribs&   Fmt      = GetTextureFormatAttribs(Desc.Format);
+    const MipLevelProperties      Mip      = GetMipLevelProperties(Desc, MipLevel);
+    const Box                     Region   = pRegion ? *pRegion : Box{0, Mip.LogicalWidth, 0, Mip.LogicalHeight};
+    const BufferToTextureCopyInfo Layout   = GetBufferToTextureCopyInfo(Desc.Format, Region, 1);
+    SCOPED_TRACE(testing::Message() << Fmt.Name << ", mip " << MipLevel << ", X offset " << Region.MinX);
+
+    MappedTextureSubresource Mapped;
+    pContext->MapTextureSubresource(pTexture, MipLevel, 0, MAP_WRITE, MAP_FLAG_NONE, pRegion, Mapped);
+    ASSERT_NE(Mapped.pData, nullptr);
+    ASSERT_GE(Mapped.Stride, Layout.RowSize);
+    ASSERT_GE(Mapped.DepthStride, Mapped.Stride * Layout.RowCount);
+
+    std::vector<Uint8> Data(static_cast<size_t>(Layout.MemorySize));
+    for (size_t i = 0; i < Data.size(); ++i)
+    {
+        Data[i] = static_cast<Uint8>(i + Region.MinX + 1);
+    }
+    CopyTextureSubresource(TextureSubResData{Data.data(), Layout.RowStride}, Layout.RowCount, 1, Layout.RowSize,
+                           Mapped.pData, Mapped.Stride, Mapped.DepthStride);
+    pContext->UnmapTextureSubresource(pTexture, MipLevel, 0);
+
+    CopyTextureAttribs Copy{pTexture, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, pReadback, RESOURCE_STATE_TRANSITION_MODE_TRANSITION};
+    Copy.SrcMipLevel = MipLevel;
+    Copy.DstMipLevel = MipLevel;
+    pContext->CopyTexture(Copy);
+    pContext->WaitForIdle();
+
+    MappedTextureSubresource Readback;
+    pContext->MapTextureSubresource(pReadback, MipLevel, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr, Readback);
+    ASSERT_NE(Readback.pData, nullptr);
+    const Uint32 Offset = Region.MinX / Fmt.BlockWidth * Fmt.GetElementSize();
+    for (Uint32 Row = 0; Row < Layout.RowCount; ++Row)
+    {
+        const Uint8* pRow = static_cast<const Uint8*>(Readback.pData) + (Region.MinY / Fmt.BlockHeight + Row) * Readback.Stride + Offset;
+        EXPECT_EQ(memcmp(pRow, Data.data() + Row * Layout.RowStride, static_cast<size_t>(Layout.RowSize)), 0) << "Row " << Row;
+    }
+    pContext->UnmapTextureSubresource(pReadback, MipLevel, 0);
+}
+
+void TestDynamicTextureMap(TEXTURE_FORMAT Format)
+{
+    IRenderDevice*          pDevice    = GPUTestingEnvironment::GetInstance()->GetDevice();
+    const RenderDeviceInfo& DeviceInfo = pDevice->GetDeviceInfo();
+    if (DeviceInfo.Type == RENDER_DEVICE_TYPE_D3D11)
+    {
+        GTEST_SKIP() << "D3D11 dynamic shader resource textures are limited to one subresource.";
+    }
+    if (DeviceInfo.IsGLDevice())
+    {
+        GTEST_SKIP() << "The OpenGL backend can only map staging textures.";
+    }
+
+    const TextureFormatInfoExt& Fmt = pDevice->GetTextureFormatInfoExt(Format);
+    if ((Fmt.Dimensions & RESOURCE_DIMENSION_SUPPORT_TEX_2D) == 0)
+    {
+        GTEST_SKIP() << Fmt.Name << " is not supported.";
+    }
+
+    GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
+
+    // Mip 1 ends in partial blocks on both axes. Its last block pushes the row past a 256-byte pitch boundary.
+    TextureDesc Desc    = CreateTestTextureDesc("Dynamic map", RESOURCE_DIM_TEX_2D, Format, 256u + Fmt.BlockWidth, 12, 1);
+    Desc.Usage          = USAGE_DYNAMIC;
+    Desc.CPUAccessFlags = CPU_ACCESS_WRITE;
+    RefCntAutoPtr<ITexture> pTexture;
+    pDevice->CreateTexture(Desc, nullptr, &pTexture);
+    ASSERT_NE(pTexture, nullptr);
+
+    Desc.Usage          = USAGE_STAGING;
+    Desc.CPUAccessFlags = CPU_ACCESS_READ;
+    Desc.BindFlags      = BIND_NONE;
+    RefCntAutoPtr<ITexture> pReadback;
+    pDevice->CreateTexture(Desc, nullptr, &pReadback);
+    ASSERT_NE(pReadback, nullptr);
+
+    const Box BottomRight{128, Desc.Width / 2, 4, Desc.Height / 2};
+    ASSERT_NO_FATAL_FAILURE(CheckDynamicTextureMap(pTexture, pReadback, 1, nullptr));
+    ASSERT_NO_FATAL_FAILURE(CheckDynamicTextureMap(pTexture, pReadback, 1, &BottomRight));
+    CheckDynamicTextureMap(pTexture, pReadback, Desc.MipLevels - 1, nullptr);
+}
+
+// Exercise 8-byte and 16-byte blocks with whole mips, a partial corner and the final 1x1 mip.
+TEST(MapTextureSubresource, Dynamic_BC1)
+{
+    TestDynamicTextureMap(TEX_FORMAT_BC1_UNORM);
+}
+
+TEST(MapTextureSubresource, Dynamic_BC3)
+{
+    TestDynamicTextureMap(TEX_FORMAT_BC3_UNORM);
 }
 
 } // namespace

@@ -121,6 +121,7 @@ PUBLIC
 target_link_libraries(Diligent-GraphicsEngine 
 PRIVATE
     Diligent-BuildSettings
+    Diligent-LZ4
 PUBLIC
     Diligent-PlatformInterface
     Diligent-Common

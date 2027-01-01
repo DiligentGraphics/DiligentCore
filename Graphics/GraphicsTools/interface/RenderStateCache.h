@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -30,6 +30,7 @@
 /// Defines Diligent::IRenderStateCache interface
 
 #include "../../GraphicsEngine/interface/RenderDevice.h"
+#include "../../GraphicsEngine/interface/Dearchiver.h"
 
 DILIGENT_BEGIN_NAMESPACE(Diligent)
 
@@ -114,6 +115,12 @@ struct RenderStateCacheCreateInfo
     /// shaders. If null, original source factory will be used.
     IShaderSourceInputStreamFactory* pReloadSource DEFAULT_INITIALIZER(nullptr);
 
+    /// Compression applied to newly archived shaders when writing the cache.
+
+    /// Previously loaded shaders retain their original compression.
+    /// See Diligent::ARCHIVE_COMPRESSION_MODE.
+    ARCHIVE_COMPRESSION_MODE CompressionMode DEFAULT_INITIALIZER(ARCHIVE_COMPRESSION_MODE_NONE);
+
 #if DILIGENT_CPP_INTERFACE
     constexpr RenderStateCacheCreateInfo() noexcept
     {}
@@ -125,14 +132,16 @@ struct RenderStateCacheCreateInfo
         RENDER_STATE_CACHE_FILE_HASH_MODE _FileHashMode      = RenderStateCacheCreateInfo{}.FileHashMode,
         bool                              _EnableHotReload   = RenderStateCacheCreateInfo{}.EnableHotReload,
         bool                              _OptimizeGLShaders = RenderStateCacheCreateInfo{}.OptimizeGLShaders,
-        IShaderSourceInputStreamFactory*  _pReloadSource     = RenderStateCacheCreateInfo{}.pReloadSource) noexcept :
+        IShaderSourceInputStreamFactory*  _pReloadSource     = RenderStateCacheCreateInfo{}.pReloadSource,
+        ARCHIVE_COMPRESSION_MODE          _CompressionMode   = RenderStateCacheCreateInfo{}.CompressionMode) noexcept :
         pDevice{_pDevice},
         pArchiverFactory{_pArchiverFactory},
         LogLevel{_LogLevel},
         FileHashMode{_FileHashMode},
         EnableHotReload{_EnableHotReload},
         OptimizeGLShaders{_OptimizeGLShaders},
-        pReloadSource{_pReloadSource}
+        pReloadSource{_pReloadSource},
+        CompressionMode{_CompressionMode}
     {}
 #endif
 };

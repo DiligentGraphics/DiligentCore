@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2026 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -431,6 +431,7 @@ bool DearchiverBase::UnpackPSOShaders(ArchiveData&             Archive,
 
     ShaderCacheData& ShaderCache = Archive.CachedShaders[static_cast<size_t>(DevType)];
 
+    SerializedData DecompressionBuffer;
     PSO.Shaders.resize(ShaderIndices.Count);
     for (Uint32 i = 0; i < ShaderIndices.Count; ++i)
     {
@@ -449,21 +450,10 @@ bool DearchiverBase::UnpackPSOShaders(ArchiveData&             Archive,
             }
         }
 
-        const SerializedData& SerializedShader = pObjArchive->GetSerializedShader(DevType, Idx);
-        if (!SerializedShader)
-            return false;
-
         {
             ShaderCreateInfo ShaderCI;
-            {
-                Serializer<SerializerMode::Read> ShaderSer{SerializedShader};
-                if (!ShaderSerializer<SerializerMode::Read>::SerializeCI(ShaderSer, ShaderCI))
-                {
-                    LOG_ERROR_MESSAGE("Failed to deserialize shader create info. Archive file may be corrupted or invalid.");
-                    return false;
-                }
-                VERIFY_EXPR(ShaderSer.IsEnded());
-            }
+            if (!pObjArchive->GetShaderCreateInfo(DevType, Idx, ShaderCI, DecompressionBuffer))
+                return false;
 
             if ((PSO.InternalCI.Flags & PSO_CREATE_INTERNAL_FLAG_NO_SHADER_REFLECTION) != 0)
                 ShaderCI.CompileFlags |= SHADER_COMPILE_FLAG_SKIP_REFLECTION;
@@ -782,20 +772,10 @@ void DearchiverBase::UnpackShader(const ShaderUnpackInfo& UnpackInfo,
         VERIFY_EXPR(Ser.IsEnded());
     }
 
-    const SerializedData& SerializedShader = pObjArchive->GetSerializedShader(DevType, Idx);
-    if (!SerializedShader)
-        return;
-
     ShaderCreateInfo ShaderCI;
-    {
-        Serializer<SerializerMode::Read> Ser{SerializedShader};
-        if (!ShaderSerializer<SerializerMode::Read>::SerializeCI(Ser, ShaderCI))
-        {
-            LOG_ERROR_MESSAGE("Failed to deserialize shader create info. Archive file may be corrupted or invalid.");
-            return;
-        }
-        VERIFY_EXPR(Ser.IsEnded());
-    }
+    SerializedData   DecompressionBuffer;
+    if (!pObjArchive->GetShaderCreateInfo(DevType, Idx, ShaderCI, DecompressionBuffer))
+        return;
 
     if (!ModifyShaderDesc(ShaderCI.Desc, UnpackInfo))
         return;

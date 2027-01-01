@@ -238,7 +238,6 @@ WebGPUDeviceWrapper CreateDeviceForAdapter(const DeviceFeatures& Features, WGPUI
 
         AddWGPUFeature(Features.DepthBiasClamp, WGPUFeatureName_DepthClipControl);
         AddWGPUFeature(Features.TimestampQueries || Features.DurationQueries, WGPUFeatureName_TimestampQuery);
-        AddWGPUFeature(Features.DurationQueries, WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses);
         AddWGPUFeature(Features.TextureCompressionBC, WGPUFeatureName_TextureCompressionBC);
         AddWGPUFeature(Features.TextureCompressionETC2, WGPUFeatureName_TextureCompressionETC2);
         AddWGPUFeature(Features.ShaderFloat16, WGPUFeatureName_ShaderF16);
@@ -402,10 +401,9 @@ DeviceFeatures GetSupportedFeatures(WGPUAdapter wgpuAdapter, WGPUDevice wgpuDevi
     Features.ShaderFloat64                     = DEVICE_FEATURE_STATE_DISABLED;
     Features.ShaderBarycentrics                = DEVICE_FEATURE_STATE_DISABLED;
 
+    // Use pass-boundary timestamps on both native and browser WebGPU.
     Features.TimestampQueries = CheckFeature(WGPUFeatureName_TimestampQuery);
-    Features.DurationQueries  = Features.TimestampQueries ?
-        CheckFeature(WGPUFeatureName_ChromiumExperimentalTimestampQueryInsidePasses) :
-        DEVICE_FEATURE_STATE_DISABLED;
+    Features.DurationQueries  = Features.TimestampQueries;
 
     ASSERT_SIZEOF(DeviceFeatures, 50, "Did you add a new feature to DeviceFeatures? Please handle its status here.");
 

@@ -30,6 +30,7 @@
 #include <thread>
 
 #include "GPUTestingEnvironment.hpp"
+#include "DurationQueryHelper.hpp"
 #include "ThreadSignal.hpp"
 
 #include "gtest/gtest.h"
@@ -199,7 +200,15 @@ protected:
         {
             pContext->BeginQuery(Queries[i]);
             for (Uint32 j = 0; j < i + 1; ++j)
+            {
                 DrawQuad(pContext);
+                // WebGPU measures complete passes. Exercise one or more
+                // passes per query and end the query after the last pass closes.
+                if (deviceInfo.IsWebGPUDevice() && queryDesc.Type == QUERY_TYPE_DURATION)
+                {
+                    pContext->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+                }
+            }
             pContext->EndQuery(Queries[i]);
             Queries[i]->GetData(nullptr, 0);
 
@@ -451,7 +460,17 @@ TEST_F(QueryTest, Timestamp)
             QueryReady = pQueryEnd->GetData(&QueryEndData, sizeof(QueryEndData), false);
             ASSERT_TRUE(QueryReady) << "Query data must be available after idling the context";
             EXPECT_EQ(TestQueryCInterface(pQueryEnd.RawPtr()), 0);
-            EXPECT_TRUE(QueryStartData.Frequency == 0 || QueryEndData.Frequency == 0 || QueryEndData.Counter > QueryStartData.Counter);
+            if (DeviceInfo.IsWebGPUDevice())
+            {
+                // Timestamp quantization can round both boundaries to the same tick.
+                EXPECT_EQ(QueryStartData.Frequency, 1'000'000'000u);
+                EXPECT_EQ(QueryEndData.Frequency, QueryStartData.Frequency);
+                EXPECT_GE(QueryEndData.Counter, QueryStartData.Counter);
+            }
+            else
+            {
+                EXPECT_TRUE(QueryStartData.Frequency == 0 || QueryEndData.Frequency == 0 || QueryEndData.Counter > QueryStartData.Counter);
+            }
         }
     }
 }
@@ -490,12 +509,285 @@ TEST_F(QueryTest, Duration)
 
                 auto QueryReady = Queries[i]->GetData(nullptr, 0);
                 ASSERT_TRUE(QueryReady) << "Query data must be available after idling the context";
-                Queries[i]->GetData(&QueryData, sizeof(QueryData));
+                QueryReady = Queries[i]->GetData(&QueryData, sizeof(QueryData));
                 ASSERT_TRUE(QueryReady) << "Query data must be available after idling the context";
-                EXPECT_TRUE(QueryData.Frequency == 0 || QueryData.Duration > 0);
+                if (DeviceInfo.IsWebGPUDevice())
+                {
+                    EXPECT_EQ(QueryData.Frequency, 1'000'000'000u);
+                }
+                else
+                {
+                    EXPECT_TRUE(QueryData.Frequency == 0 || QueryData.Duration > 0);
+                }
             }
         }
     }
+}
+
+// Reuse a duration query across a compute pass, a deferred clear and a render
+// pass. Only the scopes containing an actual pass should report a valid timer.
+TEST_F(QueryTest, WebGPUDurationPassBoundaries)
+{
+    GPUTestingEnvironment* pEnv     = GPUTestingEnvironment::GetInstance();
+    IRenderDevice*         pDevice  = pEnv->GetDevice();
+    IDeviceContext*        pContext = pEnv->GetDeviceContext();
+    if (!pDevice->GetDeviceInfo().IsWebGPUDevice() || !pDevice->GetDeviceInfo().Features.DurationQueries)
+    {
+        GTEST_SKIP() << "WebGPU duration queries are unavailable";
+    }
+
+    GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
+
+    ShaderCreateInfo ShaderCI;
+    ShaderCI.Desc           = {"Duration query test - CS", SHADER_TYPE_COMPUTE};
+    ShaderCI.SourceLanguage = SHADER_SOURCE_LANGUAGE_WGSL;
+    ShaderCI.EntryPoint     = "main";
+    ShaderCI.Source         = "@compute @workgroup_size(1) fn main() {}";
+    RefCntAutoPtr<IShader> pCS;
+    pDevice->CreateShader(ShaderCI, &pCS);
+    ASSERT_NE(pCS, nullptr);
+
+    ComputePipelineStateCreateInfo PSOCreateInfo;
+    PSOCreateInfo.PSODesc.Name = "Duration query test - compute PSO";
+    PSOCreateInfo.pCS          = pCS;
+    RefCntAutoPtr<IPipelineState> pPSO;
+    pDevice->CreateComputePipelineState(PSOCreateInfo, &pPSO);
+    ASSERT_NE(pPSO, nullptr);
+
+    RefCntAutoPtr<IQuery> pQuery;
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_DURATION}, &pQuery);
+    ASSERT_NE(pQuery, nullptr);
+
+    // Both dispatches belong to the same timed pass, even though EndQuery
+    // is called between them.
+    pContext->BeginQuery(pQuery);
+    pContext->SetPipelineState(pPSO);
+    pContext->DispatchCompute(DispatchComputeAttribs{1, 1, 1});
+    pContext->EndQuery(pQuery);
+    pContext->DispatchCompute(DispatchComputeAttribs{1, 1, 1});
+    pContext->WaitForIdle();
+
+    QueryDataDuration Data;
+    ASSERT_TRUE(pQuery->GetData(&Data, sizeof(Data)));
+    EXPECT_EQ(Data.Frequency, 1'000'000'000u);
+
+    // The clear is deferred until a draw starts the render pass.
+    pContext->SetPipelineState(pPSO);
+    pContext->DispatchCompute(DispatchComputeAttribs{1, 1, 1});
+    ITextureView* pRTV = sm_pRTV;
+    pContext->SetRenderTargets(1, &pRTV, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    const float ClearColor[4]{};
+    pContext->BeginQuery(pQuery);
+    pContext->ClearRenderTarget(pRTV, ClearColor, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    pContext->EndQuery(pQuery);
+    ASSERT_TRUE(pQuery->GetData(&Data, sizeof(Data)));
+    EXPECT_EQ(Data.Frequency, 0u);
+    EXPECT_EQ(Data.Duration, 0u);
+
+    // The clear remains pending across both query boundaries and becomes
+    // the load operation of the pass that contains both draws.
+    pContext->BeginQuery(pQuery);
+    pContext->SetPipelineState(sm_pPSO);
+    const DrawAttribs DrawAttrs{4, DRAW_FLAG_VERIFY_ALL};
+    pContext->Draw(DrawAttrs);
+    pContext->EndQuery(pQuery);
+    pContext->Draw(DrawAttrs);
+    pContext->WaitForIdle();
+    ASSERT_TRUE(pQuery->GetData(&Data, sizeof(Data)));
+    EXPECT_EQ(Data.Frequency, 1'000'000'000u);
+}
+
+// Standalone timestamps and duration queries must share the same pass boundaries,
+// including queries issued inside a pass and after the last pass has closed.
+TEST_F(QueryTest, WebGPUSharedPassTimestamps)
+{
+    GPUTestingEnvironment*  pEnv     = GPUTestingEnvironment::GetInstance();
+    IRenderDevice*          pDevice  = pEnv->GetDevice();
+    IDeviceContext*         pContext = pEnv->GetDeviceContext();
+    const RenderDeviceInfo& Info     = pDevice->GetDeviceInfo();
+    if (!Info.IsWebGPUDevice())
+    {
+        GTEST_SKIP() << "This test requires WebGPU";
+    }
+
+    ASSERT_EQ(Info.Features.DurationQueries, Info.Features.TimestampQueries);
+    if (!Info.Features.TimestampQueries)
+    {
+        GTEST_SKIP() << "WebGPU time queries are unavailable";
+    }
+
+    GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
+
+    RefCntAutoPtr<IQuery> pStart, pEnd, pLast, pDuration, pInner;
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_TIMESTAMP}, &pStart);
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_TIMESTAMP}, &pEnd);
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_TIMESTAMP}, &pLast);
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_DURATION}, &pDuration);
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_DURATION}, &pInner);
+    ASSERT_TRUE(pStart && pEnd && pLast && pDuration && pInner);
+
+    pContext->EndQuery(pStart);
+    EXPECT_FALSE(pStart->GetData(nullptr, 0));
+    pContext->BeginQuery(pDuration);
+    DrawQuad(pContext);
+    pContext->BeginQuery(pInner);
+    pContext->EndQuery(pInner);
+    pContext->EndQuery(pEnd);
+    pContext->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+    DrawQuad(pContext);
+    pContext->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+    pContext->EndQuery(pLast);
+    pContext->EndQuery(pDuration);
+    pContext->WaitForIdle();
+
+    QueryDataTimestamp Start, End, Last;
+    QueryDataDuration  Inner, Duration;
+    ASSERT_TRUE(pStart->GetData(&Start, sizeof(Start)));
+    ASSERT_TRUE(pEnd->GetData(&End, sizeof(End)));
+    ASSERT_TRUE(pLast->GetData(&Last, sizeof(Last)));
+    ASSERT_TRUE(pInner->GetData(&Inner, sizeof(Inner)));
+    ASSERT_TRUE(pDuration->GetData(&Duration, sizeof(Duration)));
+    EXPECT_EQ(Start.Frequency, 1'000'000'000u);
+    EXPECT_EQ(End.Frequency, Start.Frequency);
+    EXPECT_EQ(Last.Frequency, Start.Frequency);
+    EXPECT_EQ(Inner.Frequency, Start.Frequency);
+    EXPECT_EQ(Duration.Frequency, Start.Frequency);
+    EXPECT_EQ(Inner.Duration, End.Counter - Start.Counter);
+    EXPECT_EQ(Duration.Duration, Last.Counter - Start.Counter);
+
+    // Reuse the timestamp without a pass. A flush must not return the end
+    // of a pass from the previous submission or stale data from a reused slot.
+    pContext->EndQuery(pLast);
+    EXPECT_FALSE(pLast->GetData(nullptr, 0));
+    pContext->WaitForIdle();
+    ASSERT_TRUE(pLast->GetData(&Last, sizeof(Last)));
+    EXPECT_EQ(Last.Frequency, 0u);
+    EXPECT_EQ(Last.Counter, 0u);
+}
+
+// Create the first time queries after a pass has started. Its missing timestamps
+// must stay invalid even when the next pass records both boundaries.
+TEST_F(QueryTest, WebGPUUntimedPass)
+{
+    GPUTestingEnvironment*  pEnv     = GPUTestingEnvironment::GetInstance();
+    IRenderDevice*          pDevice  = pEnv->GetDevice();
+    IDeviceContext*         pContext = pEnv->GetDeviceContext();
+    const RenderDeviceInfo& Info     = pDevice->GetDeviceInfo();
+    if (!Info.IsWebGPUDevice() || !Info.Features.TimestampQueries || !Info.Features.DurationQueries)
+    {
+        GTEST_SKIP() << "WebGPU time queries are unavailable";
+    }
+
+    GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
+
+    DrawQuad(pContext);
+    RefCntAutoPtr<IQuery> pInside, pAfter, pDuration;
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_TIMESTAMP}, &pInside);
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_TIMESTAMP}, &pAfter);
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_DURATION}, &pDuration);
+    ASSERT_TRUE(pInside && pAfter && pDuration);
+
+    pContext->EndQuery(pInside);
+    pContext->BeginQuery(pDuration);
+    pContext->SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+    pContext->EndQuery(pAfter);
+    DrawQuad(pContext);
+    pContext->EndQuery(pDuration);
+    pContext->WaitForIdle();
+
+    QueryDataTimestamp Inside, After;
+    QueryDataDuration  Duration;
+    ASSERT_TRUE(pInside->GetData(&Inside, sizeof(Inside)));
+    ASSERT_TRUE(pAfter->GetData(&After, sizeof(After)));
+    ASSERT_TRUE(pDuration->GetData(&Duration, sizeof(Duration)));
+    EXPECT_EQ(Inside.Frequency, 0u);
+    EXPECT_EQ(After.Frequency, 0u);
+    EXPECT_EQ(Duration.Frequency, 0u);
+
+    // Reuse the queries before the first pass of a new submission.
+    pContext->EndQuery(pInside);
+    pContext->BeginQuery(pDuration);
+    DrawQuad(pContext);
+    pContext->EndQuery(pDuration);
+    pContext->WaitForIdle();
+    ASSERT_TRUE(pInside->GetData(&Inside, sizeof(Inside)));
+    ASSERT_TRUE(pDuration->GetData(&Duration, sizeof(Duration)));
+    EXPECT_EQ(Inside.Frequency, 1'000'000'000u);
+    EXPECT_EQ(Duration.Frequency, Inside.Frequency);
+}
+
+// Simulate presenting multiple canvases while retaining a duration query.
+// The next query must be ready after a single WaitForIdle().
+TEST_F(QueryTest, WebGPURetainedQueryReadback)
+{
+    GPUTestingEnvironment* pEnv     = GPUTestingEnvironment::GetInstance();
+    IRenderDevice*         pDevice  = pEnv->GetDevice();
+    IDeviceContext*        pContext = pEnv->GetDeviceContext();
+    if (!pDevice->GetDeviceInfo().IsWebGPUDevice() || !pDevice->GetDeviceInfo().Features.DurationQueries)
+    {
+        GTEST_SKIP() << "WebGPU duration queries are unavailable";
+    }
+
+    GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
+
+    RefCntAutoPtr<IQuery> pFirst, pSecond;
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_DURATION}, &pFirst);
+    pDevice->CreateQuery(QueryDesc{QUERY_TYPE_DURATION}, &pSecond);
+    ASSERT_TRUE(pFirst && pSecond);
+
+    pContext->BeginQuery(pFirst);
+    DrawQuad(pContext);
+    pContext->EndQuery(pFirst);
+
+    // Each Present() calls Flush(). Resolving the same result on every flush
+    // would exhaust all 16 staging buffers before the browser can run callbacks.
+    for (Uint32 i = 0; i < 16; ++i)
+    {
+        pContext->Flush();
+    }
+
+    pContext->BeginQuery(pSecond);
+    DrawQuad(pContext);
+    pContext->EndQuery(pSecond);
+    pContext->WaitForIdle();
+
+    QueryDataDuration Data;
+    ASSERT_TRUE(pFirst->GetData(&Data, sizeof(Data)));
+    EXPECT_EQ(Data.Frequency, 1'000'000'000u);
+    ASSERT_TRUE(pSecond->GetData(&Data, sizeof(Data)));
+    EXPECT_EQ(Data.Frequency, 1'000'000'000u);
+}
+
+// An empty frame produces invalid timestamps. The helper must discard that
+// pair and return the following frame's measurement on the next poll.
+TEST_F(QueryTest, WebGPUDurationHelperEmptyFrame)
+{
+    GPUTestingEnvironment* pEnv     = GPUTestingEnvironment::GetInstance();
+    IRenderDevice*         pDevice  = pEnv->GetDevice();
+    IDeviceContext*        pContext = pEnv->GetDeviceContext();
+    if (!pDevice->GetDeviceInfo().IsWebGPUDevice() || !pDevice->GetDeviceInfo().Features.TimestampQueries)
+    {
+        GTEST_SKIP() << "WebGPU timestamp queries are unavailable";
+    }
+
+    GPUTestingEnvironment::ScopedReset EnvironmentAutoReset;
+
+    DurationQueryHelper Helper{pDevice, 2};
+    double              Duration = -1;
+    Helper.Begin(pContext);
+    EXPECT_FALSE(Helper.End(pContext, Duration));
+    pContext->WaitForIdle();
+
+    Helper.Begin(pContext);
+    DrawQuad(pContext);
+    EXPECT_FALSE(Helper.End(pContext, Duration));
+    EXPECT_EQ(Duration, -1);
+    pContext->WaitForIdle();
+
+    Helper.Begin(pContext);
+    DrawQuad(pContext);
+    EXPECT_TRUE(Helper.End(pContext, Duration));
+    EXPECT_GE(Duration, 0);
 }
 
 TEST_F(QueryTest, DeferredContexts)

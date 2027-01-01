@@ -32,6 +32,7 @@
 #include <sstream>
 #include <array>
 
+#include "Align.hpp"
 #include "RenderDeviceD3D12Impl.hpp"
 #include "PipelineStateD3D12Impl.hpp"
 #include "TextureD3D12Impl.hpp"
@@ -1917,6 +1918,19 @@ void DeviceContextD3D12Impl::DvpVerifyDynamicAllocation(const BufferD3D12Impl* p
 #endif
 
 
+// Mip edges may fall inside a block. D3D12 needs the complete block for both the upload footprint and the copy.
+static Box GetBlockAlignedUploadRegion(Box Region, const TextureFormatAttribs& FmtAttribs)
+{
+    if (FmtAttribs.ComponentType != COMPONENT_TYPE_COMPRESSED)
+        return Region;
+
+    VERIFY((Region.MinX % FmtAttribs.BlockWidth) == 0, "Upload region min X coordinate (", Region.MinX, ") must be a multiple of the block width (", Uint32{FmtAttribs.BlockWidth}, ")");
+    VERIFY((Region.MinY % FmtAttribs.BlockHeight) == 0, "Upload region min Y coordinate (", Region.MinY, ") must be a multiple of the block height (", Uint32{FmtAttribs.BlockHeight}, ")");
+    Region.MaxX = AlignUp(Region.MaxX, FmtAttribs.BlockWidth);
+    Region.MaxY = AlignUp(Region.MaxY, FmtAttribs.BlockHeight);
+    return Region;
+}
+
 void DeviceContextD3D12Impl::UpdateTexture(ITexture*                      pTexture,
                                            Uint32                         MipLevel,
                                            Uint32                         Slice,
@@ -1933,42 +1947,17 @@ void DeviceContextD3D12Impl::UpdateTexture(ITexture*                      pTextu
     DEV_CHECK_ERR(Desc.Usage == USAGE_DEFAULT || Desc.Usage == USAGE_SPARSE,
                   "Only USAGE_DEFAULT or USAGE_SPARSE textures should be updated with UpdateData()");
 
-    Box                         BlockAlignedBox;
-    const TextureFormatAttribs& FmtAttribs = GetTextureFormatAttribs(Desc.Format);
-    const Box*                  pBox       = nullptr;
-    if (FmtAttribs.ComponentType == COMPONENT_TYPE_COMPRESSED)
-    {
-        // Align update region by the compressed block size
-
-        VERIFY((DstBox.MinX % FmtAttribs.BlockWidth) == 0, "Update region min X coordinate (", DstBox.MinX, ") must be multiple of a compressed block width (", Uint32{FmtAttribs.BlockWidth}, ")");
-        BlockAlignedBox.MinX = DstBox.MinX;
-        VERIFY((FmtAttribs.BlockWidth & (FmtAttribs.BlockWidth - 1)) == 0, "Compressed block width (", Uint32{FmtAttribs.BlockWidth}, ") is expected to be power of 2");
-        BlockAlignedBox.MaxX = (DstBox.MaxX + FmtAttribs.BlockWidth - 1) & ~(FmtAttribs.BlockWidth - 1);
-
-        VERIFY((DstBox.MinY % FmtAttribs.BlockHeight) == 0, "Update region min Y coordinate (", DstBox.MinY, ") must be multiple of a compressed block height (", Uint32{FmtAttribs.BlockHeight}, ")");
-        BlockAlignedBox.MinY = DstBox.MinY;
-        VERIFY((FmtAttribs.BlockHeight & (FmtAttribs.BlockHeight - 1)) == 0, "Compressed block height (", Uint32{FmtAttribs.BlockHeight}, ") is expected to be power of 2");
-        BlockAlignedBox.MaxY = (DstBox.MaxY + FmtAttribs.BlockHeight - 1) & ~(FmtAttribs.BlockHeight - 1);
-
-        BlockAlignedBox.MinZ = DstBox.MinZ;
-        BlockAlignedBox.MaxZ = DstBox.MaxZ;
-
-        pBox = &BlockAlignedBox;
-    }
-    else
-    {
-        pBox = &DstBox;
-    }
-    UINT DstSubResIndex = D3D12CalcSubresource(MipLevel, Slice, 0, Desc.MipLevels, Desc.GetArraySize());
+    const UINT DstSubResIndex = D3D12CalcSubresource(MipLevel, Slice, 0, Desc.MipLevels, Desc.GetArraySize());
     if (SubresData.pSrcBuffer == nullptr)
     {
         UpdateTextureRegion(SubresData.pData, SubresData.Stride, SubresData.DepthStride,
-                            *pTexD3D12, DstSubResIndex, *pBox, TextureTransitionMode);
+                            *pTexD3D12, DstSubResIndex, DstBox, TextureTransitionMode);
     }
     else
     {
+        const Box UploadRegion = GetBlockAlignedUploadRegion(DstBox, GetTextureFormatAttribs(Desc.Format));
         CopyTextureRegion(SubresData.pSrcBuffer, SubresData.SrcOffset, SubresData.Stride, SubresData.DepthStride,
-                          *pTexD3D12, DstSubResIndex, *pBox,
+                          *pTexD3D12, DstSubResIndex, UploadRegion,
                           SrcBufferTransitionMode, TextureTransitionMode);
     }
 }
@@ -2210,18 +2199,16 @@ void DeviceContextD3D12Impl::CopyTextureRegion(IBuffer*                       pS
 DeviceContextD3D12Impl::TextureUploadSpace DeviceContextD3D12Impl::AllocateTextureUploadSpace(TEXTURE_FORMAT TexFmt,
                                                                                               const Box&     Region)
 {
-    TextureUploadSpace UploadSpace;
     VERIFY_EXPR(Region.IsValid());
-    Uint32 UpdateRegionWidth  = Region.Width();
-    Uint32 UpdateRegionHeight = Region.Height();
-    Uint32 UpdateRegionDepth  = Region.Depth();
 
     const TextureFormatAttribs& FmtAttribs = GetTextureFormatAttribs(TexFmt);
+    TextureUploadSpace          UploadSpace;
+    UploadSpace.Region = GetBlockAlignedUploadRegion(Region, FmtAttribs);
+
+    const Uint32 UpdateRegionWidth  = UploadSpace.Region.Width();
+    const Uint32 UpdateRegionHeight = UploadSpace.Region.Height();
     if (FmtAttribs.ComponentType == COMPONENT_TYPE_COMPRESSED)
     {
-        // Box must be aligned by the calling function
-        VERIFY_EXPR((UpdateRegionWidth % FmtAttribs.BlockWidth) == 0);
-        VERIFY_EXPR((UpdateRegionHeight % FmtAttribs.BlockHeight) == 0);
         UploadSpace.RowSize  = Uint64{UpdateRegionWidth} / Uint64{FmtAttribs.BlockWidth} * Uint64{FmtAttribs.ComponentSize};
         UploadSpace.RowCount = UpdateRegionHeight / FmtAttribs.BlockHeight;
     }
@@ -2233,10 +2220,9 @@ DeviceContextD3D12Impl::TextureUploadSpace DeviceContextD3D12Impl::AllocateTextu
     // RowPitch must be a multiple of 256 (aka. D3D12_TEXTURE_DATA_PITCH_ALIGNMENT)
     UploadSpace.Stride        = (UploadSpace.RowSize + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) & ~(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
     UploadSpace.DepthStride   = UploadSpace.RowCount * UploadSpace.Stride;
-    const Uint64 MemorySize   = UpdateRegionDepth * UploadSpace.DepthStride;
+    const Uint64 MemorySize   = UploadSpace.Region.Depth() * UploadSpace.DepthStride;
     UploadSpace.Allocation    = AllocateDynamicSpace(MemorySize, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
     UploadSpace.AlignedOffset = (UploadSpace.Allocation.Offset + (D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1)) & ~(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT - 1);
-    UploadSpace.Region        = Region;
 
     return UploadSpace;
 }
@@ -2280,7 +2266,7 @@ void DeviceContextD3D12Impl::UpdateTextureRegion(const void*                    
                       StaticCast<Uint32>(UploadSpace.Allocation.Size - (AlignedOffset - UploadSpace.Allocation.Offset)),
                       TextureD3D12,
                       DstSubResIndex,
-                      DstBox,
+                      UploadSpace.Region,
                       TextureTransitionMode);
 }
 

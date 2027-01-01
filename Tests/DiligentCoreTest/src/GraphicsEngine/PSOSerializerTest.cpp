@@ -35,6 +35,7 @@
 #include "EngineMemory.h"
 #include "PipelineState.h"
 #include "Serializer.hpp"
+#include "TestingEnvironment.hpp"
 
 using namespace Diligent;
 
@@ -777,6 +778,17 @@ TEST(PSOSerializerTest, SerializeRenderPassDesc)
     } while (!Val.IsComplete());
 }
 
+SerializedData SerializeTestShader(const ShaderCreateInfo& CI)
+{
+    Serializer<SerializerMode::Measure> Measurer;
+    EXPECT_TRUE(ShaderSerializer<SerializerMode::Measure>::SerializeCI(Measurer, CI));
+    SerializedData                    Data = Measurer.AllocateData(GetRawAllocator());
+    Serializer<SerializerMode::Write> Writer{Data};
+    EXPECT_TRUE(ShaderSerializer<SerializerMode::Write>::SerializeCI(Writer, CI));
+    EXPECT_TRUE(Writer.IsEnded());
+    return Data;
+}
+
 void SerializeShaderCreateInfo(bool UseBytecode)
 {
     ShaderCreateInfo RefCI;
@@ -811,22 +823,12 @@ void SerializeShaderCreateInfo(bool UseBytecode)
         RefCI.SourceLength = RefSourceLen;
     }
 
-    SerializedData Data;
-    {
-        Serializer<SerializerMode::Measure> Ser;
-        EXPECT_TRUE(ShaderSerializer<SerializerMode::Measure>::SerializeCI(Ser, RefCI));
-        Data = Ser.AllocateData(GetRawAllocator());
-    }
-
-    {
-        Serializer<SerializerMode::Write> Ser{Data};
-        EXPECT_TRUE(ShaderSerializer<SerializerMode::Write>::SerializeCI(Ser, RefCI));
-    }
-
+    SerializedData   Data = SerializeTestShader(RefCI);
     ShaderCreateInfo CI;
     {
         Serializer<SerializerMode::Read> Ser{Data};
-        EXPECT_TRUE(ShaderSerializer<SerializerMode::Read>::SerializeCI(Ser, CI));
+        ASSERT_TRUE(ShaderSerializer<SerializerMode::Read>::SerializeCI(Ser, CI));
+        EXPECT_TRUE(Ser.IsEnded());
     }
 
     // clang-format off
@@ -858,14 +860,230 @@ void SerializeShaderCreateInfo(bool UseBytecode)
     }
 }
 
+// Verify that an odd-sized bytecode payload retains its exact size and contents.
 TEST(PSOSerializerTest, SerializeShaderCI_Bytecode)
 {
     SerializeShaderCreateInfo(true);
 }
 
+// Verify that the source round trip preserves the explicit length, including the null terminator.
 TEST(PSOSerializerTest, SerializeShaderCI_Source)
 {
     SerializeShaderCreateInfo(false);
+}
+
+// A single archive may contain compressed source, compressed bytecode and
+// incompressible shaders that must still reference the archive directly.
+TEST(PSOSerializerTest, CompressedShaders)
+{
+    constexpr auto Dev = DeviceObjectArchive::DeviceType::WebGPU;
+    for (ARCHIVE_COMPRESSION_MODE Mode : {ARCHIVE_COMPRESSION_MODE_FAST, ARCHIVE_COMPRESSION_MODE_HIGH})
+    {
+        std::array<Uint8, 2048> Bytes{};
+        for (size_t i = 0; i < Bytes.size(); ++i)
+        {
+            Bytes[i] = static_cast<Uint8>(i);
+        }
+        const std::string Source(4096, 'a');
+
+        DeviceObjectArchive Archive;
+        auto&               Shaders = Archive.GetDeviceShaders(Dev);
+        ShaderCreateInfo    CI;
+        CI.Desc         = {"Shader", SHADER_TYPE_COMPUTE};
+        CI.ByteCode     = Bytes.data();
+        CI.ByteCodeSize = 256; // All bytes are distinct.
+        Shaders.emplace_back(SerializeTestShader(CI));
+
+        CI.ByteCode     = nullptr;
+        CI.Source       = Source.data();
+        CI.SourceLength = Source.size();
+        Shaders.emplace_back(SerializeTestShader(CI));
+        CI.Source       = nullptr;
+        CI.ByteCode     = Bytes.data();
+        CI.ByteCodeSize = Bytes.size();
+        Shaders.emplace_back(SerializeTestShader(CI));
+
+        RefCntAutoPtr<IDataBlob> pBlob;
+        Archive.Serialize(&pBlob, Mode);
+        ASSERT_NE(pBlob, nullptr);
+
+        DeviceObjectArchive Loaded{DeviceObjectArchive::CreateInfo{pBlob}};
+        const auto&         Stored = Loaded.GetDeviceShaders(Dev);
+        ASSERT_EQ(Stored.size(), Shaders.size());
+        EXPECT_EQ(Stored[0], Shaders[0]);
+        EXPECT_EQ(Stored[0].UncompressedSize, 0u);
+        EXPECT_EQ(Stored[1].UncompressedSize, Source.size());
+        EXPECT_EQ(Stored[2].UncompressedSize, Bytes.size());
+        EXPECT_LT(Stored[1].Data.Size(), Shaders[1].Data.Size());
+        EXPECT_LT(Stored[2].Data.Size(), Shaders[2].Data.Size());
+
+        // Copying device data must preserve both the stored bytes and their original sizes.
+        DeviceObjectArchive Copy;
+        Copy.AppendDeviceData(Loaded, Dev);
+        EXPECT_EQ(Copy.GetDeviceShaders(Dev), Stored);
+
+        // A later uncompressed export must still use the original records.
+        RefCntAutoPtr<IDataBlob> pRawBlob;
+        Archive.Serialize(&pRawBlob);
+        ASSERT_NE(pRawBlob, nullptr);
+        DeviceObjectArchive Raw{DeviceObjectArchive::CreateInfo{pRawBlob}};
+        EXPECT_EQ(Raw.GetDeviceShaders(Dev), Shaders);
+
+        // Already compressed records must be copied without another compression pass.
+        RefCntAutoPtr<IDataBlob> pStoredAgain;
+        Loaded.Serialize(&pStoredAgain, Mode);
+        ASSERT_NE(pStoredAgain, nullptr);
+        DeviceObjectArchive Repacked{DeviceObjectArchive::CreateInfo{pStoredAgain}};
+        EXPECT_EQ(Repacked.GetDeviceShaders(Dev), Stored);
+
+        SerializedData   Storage;
+        ShaderCreateInfo DecodedCI;
+        ASSERT_TRUE(Loaded.GetShaderCreateInfo(Dev, 1, DecodedCI, Storage));
+        EXPECT_STREQ(DecodedCI.Desc.Name, "Shader");
+        EXPECT_EQ(DecodedCI.ByteCode, nullptr);
+        ASSERT_NE(DecodedCI.Source, nullptr);
+        ASSERT_EQ(DecodedCI.SourceLength, Source.size());
+        EXPECT_EQ(std::memcmp(DecodedCI.Source, Source.data(), Source.size()), 0);
+
+        ASSERT_TRUE(Loaded.GetShaderCreateInfo(Dev, 2, DecodedCI, Storage));
+        EXPECT_EQ(DecodedCI.Source, nullptr);
+        ASSERT_NE(DecodedCI.ByteCode, nullptr);
+        ASSERT_EQ(DecodedCI.ByteCodeSize, Bytes.size());
+        EXPECT_EQ(std::memcmp(DecodedCI.ByteCode, Bytes.data(), Bytes.size()), 0);
+
+        SerializedData   RawStorage;
+        ShaderCreateInfo RawCI;
+        ASSERT_TRUE(Loaded.GetShaderCreateInfo(Dev, 0, RawCI, RawStorage));
+        EXPECT_FALSE(RawStorage);
+        ASSERT_NE(RawCI.ByteCode, nullptr);
+        ASSERT_EQ(RawCI.ByteCodeSize, 256u);
+        EXPECT_EQ(std::memcmp(RawCI.ByteCode, Bytes.data(), 256), 0);
+    }
+}
+
+// The new pipeline shares its vertex shader with a skipped pipeline and its pixel
+// shader with a new standalone shader. Only the incoming copy of the old pixel
+// shader is unreachable.
+TEST(PSOSerializerTest, MergeOverlappingArchives)
+{
+    using ResourceType    = DeviceObjectArchive::ResourceType;
+    using IndexArray      = DeviceObjectArchive::ShaderIndexArray;
+    constexpr auto Dev    = DeviceObjectArchive::DeviceType::WebGPU;
+    constexpr auto DevIdx = static_cast<size_t>(Dev);
+
+    DeviceObjectArchive Src;
+
+    auto AddShader = [&](const char* Name, SHADER_TYPE Type) {
+        const std::string Source(1024, Name[0]);
+        ShaderCreateInfo  CI;
+        CI.Desc         = {Name, Type};
+        CI.Source       = Source.data();
+        CI.SourceLength = Source.size();
+        Src.GetDeviceShaders(Dev).emplace_back(SerializeTestShader(CI));
+    };
+
+    auto AddPipeline = [&](const char* Name, Uint32 PSIndex) {
+        const Uint32                        Indices[] = {0, PSIndex};
+        const IndexArray                    PSOShaders{Indices, 2};
+        SerializedData&                     Data = Src.GetResourceData(ResourceType::GraphicsPipeline, Name).DeviceSpecific[DevIdx];
+        Serializer<SerializerMode::Measure> Measurer;
+        ASSERT_TRUE(PSOSerializer<SerializerMode::Measure>::SerializeShaderIndices(Measurer, PSOShaders, nullptr));
+        Data = Measurer.AllocateData(GetRawAllocator());
+        Serializer<SerializerMode::Write> Writer{Data};
+        ASSERT_TRUE(PSOSerializer<SerializerMode::Write>::SerializeShaderIndices(Writer, PSOShaders, nullptr));
+    };
+
+    AddShader("VS", SHADER_TYPE_VERTEX);
+    AddShader("Old PS", SHADER_TYPE_PIXEL);
+    AddPipeline("Old PSO", 1);
+    RefCntAutoPtr<IDataBlob> pBase;
+    Src.Serialize(&pBase, ARCHIVE_COMPRESSION_MODE_FAST);
+    ASSERT_NE(pBase, nullptr);
+    DeviceObjectArchive Dst{DeviceObjectArchive::CreateInfo{pBase}};
+
+    AddShader("New PS", SHADER_TYPE_PIXEL);
+    AddPipeline("New PSO", 2);
+    Uint32          NewPS     = 2;
+    SerializedData& NewPSData = Src.GetResourceData(ResourceType::StandaloneShader, "New PS").DeviceSpecific[DevIdx];
+    NewPSData                 = SerializedData{&NewPS, sizeof(NewPS)};
+
+    RefCntAutoPtr<IDataBlob> pExtended;
+    Src.Serialize(&pExtended, ARCHIVE_COMPRESSION_MODE_HIGH);
+    ASSERT_NE(pExtended, nullptr);
+    DeviceObjectArchive Extended{DeviceObjectArchive::CreateInfo{pExtended}};
+    Dst.Merge(Extended);
+
+    const auto& Merged = Dst.GetDeviceShaders(Dev);
+    ASSERT_EQ(Merged.size(), 4u);
+    EXPECT_EQ(Merged[2], Extended.GetDeviceShaders(Dev)[0]);
+    EXPECT_EQ(Merged[3], Extended.GetDeviceShaders(Dev)[2]);
+
+    DynamicLinearAllocator           Allocator{GetRawAllocator()};
+    IndexArray                       Indices;
+    Serializer<SerializerMode::Read> Reader{Dst.GetDeviceSpecificData(ResourceType::GraphicsPipeline, "New PSO", Dev)};
+    ASSERT_TRUE(PSOSerializer<SerializerMode::Read>::SerializeShaderIndices(Reader, Indices, &Allocator));
+    ASSERT_EQ(Indices.Count, 2u);
+    EXPECT_EQ(Indices.pIndices[0], 2u);
+    EXPECT_EQ(Indices.pIndices[1], 3u);
+
+    Uint32                           PSIndex = 0;
+    Serializer<SerializerMode::Read> ShaderReader{Dst.GetDeviceSpecificData(ResourceType::StandaloneShader, "New PS", Dev)};
+    ASSERT_TRUE(ShaderReader(PSIndex));
+    EXPECT_EQ(PSIndex, Indices.pIndices[1]);
+}
+
+// Reject archives from the previous format even when no shaders are compressed.
+TEST(PSOSerializerTest, RejectPreviousArchiveVersion)
+{
+    DeviceObjectArchive      Archive;
+    RefCntAutoPtr<IDataBlob> pBlob;
+    Archive.Serialize(&pBlob);
+    ASSERT_NE(pBlob, nullptr);
+
+    // The format version immediately follows the magic number.
+    Uint32& Version = pBlob->GetDataPtr<Uint32>()[1];
+    ASSERT_EQ(Version, DeviceObjectArchive::ArchiveVersion);
+    --Version;
+
+    Testing::TestingEnvironment::ErrorScope Errors{"Unsupported device object archive version"};
+    EXPECT_FALSE(Archive.Deserialize(DeviceObjectArchive::CreateInfo{pBlob}));
+}
+
+// Verify that invalid compressed data is rejected when the shader is requested.
+TEST(PSOSerializerTest, CorruptCompressedShader)
+{
+    constexpr auto      Dev = DeviceObjectArchive::DeviceType::OpenGL;
+    DeviceObjectArchive Archive;
+    const std::string   Source(4096, 'a');
+    ShaderCreateInfo    CI;
+    CI.Desc         = {"Corrupt shader", SHADER_TYPE_COMPUTE};
+    CI.Source       = Source.data();
+    CI.SourceLength = Source.size();
+    Archive.GetDeviceShaders(Dev).emplace_back(SerializeTestShader(CI));
+
+    RefCntAutoPtr<IDataBlob> pBlob;
+    Archive.Serialize(&pBlob, ARCHIVE_COMPRESSION_MODE_FAST);
+    ASSERT_NE(pBlob, nullptr);
+    DeviceObjectArchive Loaded{DeviceObjectArchive::CreateInfo{pBlob}};
+
+    // Destroy the compressed block while preserving the shader metadata and record size.
+    const DeviceObjectArchive::ShaderData& Shader = Loaded.GetDeviceShaders(Dev).front();
+    ASSERT_EQ(Shader.UncompressedSize, Source.size());
+    Serializer<SerializerMode::Read> Reader{Shader.Data};
+    ShaderCreateInfo                 StoredCI;
+    ASSERT_TRUE(ShaderSerializer<SerializerMode::Read>::SerializeCI(Reader, StoredCI));
+    ASSERT_TRUE(Reader.IsEnded());
+    ASSERT_NE(StoredCI.Source, nullptr);
+    std::memset(const_cast<char*>(StoredCI.Source), 0xff, StoredCI.SourceLength);
+
+    // Inspecting metadata must not decode the damaged shader.
+    EXPECT_NE(Loaded.ToString().find("Corrupt shader"), std::string::npos);
+
+    SerializedData   Storage;
+    ShaderCreateInfo DecodedCI;
+
+    Testing::TestingEnvironment::ErrorScope Errors{"Failed to decompress shader"};
+    EXPECT_FALSE(Loaded.GetShaderCreateInfo(Dev, 0, DecodedCI, Storage));
 }
 
 } // namespace
