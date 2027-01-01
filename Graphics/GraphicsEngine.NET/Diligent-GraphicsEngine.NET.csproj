@@ -1,6 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <Sdk Name="Diligent-SharpGenTools.Sdk" Version="2.0.3" />
-  <Import Project="$(BaseProjectPath)/Version.props" />
+  <Import Project="$(BaseProjectPath)/Version.props" Condition="'$(DiligentLinuxVulkan)' != 'true' Or Exists('$(BaseProjectPath)/Version.props')" />
   <PropertyGroup>
     <TargetFramework>net6.0</TargetFramework>
     <Platforms>x86;x64</Platforms>
@@ -23,11 +23,40 @@ older platforms via Direct3D11, OpenGL and OpenGLES.</Description>
     <Title>Core graphics library of the Diligent Engine</Title>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(DiligentLinuxVulkan)' == 'true'">
+    <TargetFramework>net8.0</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <PackageId>DiligentGraphics.DiligentEngine.Core.Linux</PackageId>
+    <PackageTags>Graphics;Rendering;3D;Vulkan;Linux</PackageTags>
+    <Description>Diligent Engine Vulkan bindings for Linux x64.</Description>
+    <Version Condition="'$(PackageGitVersion)' == ''">0.1.0-preview</Version>
+    <SharpGenMacros>$(SharpGenMacros);DILIGENT_LINUX_VULKAN</SharpGenMacros>
+    <DefineConstants>$(DefineConstants);DILIGENT_LINUX_VULKAN</DefineConstants>
+    <CastXmlPath Condition="'$(CastXmlPath)' == ''">/usr/bin/castxml</CastXmlPath>
+    <DiligentCastXmlCompiler Condition="'$(DiligentCastXmlCompiler)' == ''">/usr/bin/g++</DiligentCastXmlCompiler>
+    <CastXmlMSVCCompat>false</CastXmlMSVCCompat>
+    <CppStandard>c++17</CppStandard>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <ProduceReferenceAssembly>true</ProduceReferenceAssembly>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <PackageReadmeFile>README.Linux.md</PackageReadmeFile>
+    <!-- PackageReference pairs ref with RID-specific implementations. The
+         legacy nuspec reference group checked by NU5131 is unnecessary. -->
+    <NoWarn>$(NoWarn);NU5131</NoWarn>
+    <IncludeSymbols>false</IncludeSymbols>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackLinuxVulkanAssets</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(DiligentLinuxVulkan)' == 'true'">
+    <CastXmlArg Include="--castxml-cc-gnu &quot;$(DiligentCastXmlCompiler)&quot;" />
+    <None Update="README.Linux.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+
   <ItemGroup>
     <SharpGenMapping Include="Mapping.xml" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(DiligentLinuxVulkan)' != 'true'">
     <Content Include="$(PackageId).targets">
       <PackagePath>build</PackagePath>
       <Pack>true</Pack>
@@ -54,4 +83,12 @@ older platforms via Direct3D11, OpenGL and OpenGLES.</Description>
     </Content>
   </ItemGroup>
 
+  <Target Name="PackLinuxVulkanAssets" Condition="'$(DiligentLinuxVulkan)' == 'true'">
+    <Error Condition="!Exists('$(DiligentVulkanLibrary)')" Text="Set DiligentVulkanLibrary to the absolute path of the built libGraphicsEngineVk.so." />
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(IntermediateOutputPath)ref/$(TargetFileName)" PackagePath="ref/$(TargetFramework)/$(TargetFileName)" />
+      <TfmSpecificPackageFile Include="$(TargetPath)" PackagePath="runtimes/linux-x64/lib/$(TargetFramework)/$(TargetFileName)" />
+      <TfmSpecificPackageFile Include="$(DiligentVulkanLibrary)" PackagePath="runtimes/linux-x64/native/libGraphicsEngineVk.so" />
+    </ItemGroup>
+  </Target>
 </Project>

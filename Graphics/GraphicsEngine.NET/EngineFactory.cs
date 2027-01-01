@@ -117,6 +117,7 @@ public partial class IEngineFactory
     }
 }
 
+#if !DILIGENT_LINUX_VULKAN
 public partial class IEngineFactoryD3D11
 {
     public unsafe void CreateDeviceAndContextsD3D11(EngineD3D11CreateInfo createInfo, out IRenderDevice renderDevice, out IDeviceContext[] contexts)
@@ -158,6 +159,8 @@ public partial class IEngineFactoryD3D12
             });
     }
 }
+
+#endif
 
 public partial class IEngineFactoryVk
 {

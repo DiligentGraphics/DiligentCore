@@ -26,16 +26,26 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace Diligent;
 
 public static partial class Native
 {
+#if DILIGENT_LINUX_VULKAN
+    // The Linux shared library exposes the factory through its C ABI.
+    [DllImport("GraphicsEngineVk", EntryPoint = "Diligent_GetEngineFactoryVk",
+        CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+    private static extern IntPtr GetEngineFactoryVk_();
+#endif
+
     private static readonly Dictionary<Type, Func<IntPtr>> Callbacks = new() {
+#if !DILIGENT_LINUX_VULKAN
                 { typeof(IEngineFactoryD3D11),  GetEngineFactoryD3D11_},
                 { typeof(IEngineFactoryD3D12),  GetEngineFactoryD3D12_ },
-                { typeof(IEngineFactoryVk),     GetEngineFactoryVk_ },
-                { typeof(IEngineFactoryOpenGL), GetEngineFactoryOpenGL_ }
+                { typeof(IEngineFactoryOpenGL), GetEngineFactoryOpenGL_ },
+#endif
+                { typeof(IEngineFactoryVk),     GetEngineFactoryVk_ }
             };
 
     public static T CreateEngineFactory<T>() where T : IEngineFactory
