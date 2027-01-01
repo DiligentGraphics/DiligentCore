@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2026 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -1611,6 +1611,14 @@ TEST(RenderStateCacheTest, ExportEmptyCache)
         ASSERT_TRUE(pCache->WriteToBlob(Version, &pData));
         EXPECT_EQ(pCache->GetContentVersion(), ExpectedVersion);
 
+        ArchiveStats Stats;
+        ASSERT_TRUE(pEnv->GetArchiverFactory()->GetArchiveStats(pData, Stats));
+        EXPECT_EQ(Stats.ArchiveSize, pData->GetSize());
+        EXPECT_EQ(Stats.NumStandaloneShaders, 0u);
+        EXPECT_EQ(Stats.UncompressedShaders.NumShaders, 0u);
+        EXPECT_EQ(Stats.CompressedShaders.NumShaders, 0u);
+        EXPECT_EQ(Stats.OriginalShaderDataSize, 0u);
+
         RefCntAutoPtr<IRenderStateCache> pLoadedCache = CreateCache(pEnv->GetDevice(), false);
         ASSERT_NE(pLoadedCache, nullptr);
         ASSERT_TRUE(pLoadedCache->Load(pData, ExpectedVersion));
@@ -1628,10 +1636,13 @@ TEST(RenderStateCacheTest, ExportEmptyCache)
 // into a fresh cache with compression disabled and render with the cached PSO.
 TEST(RenderStateCacheTest, CompressedShaders_Async)
 {
-    auto* pEnv    = GPUTestingEnvironment::GetInstance();
-    auto* pDevice = pEnv->GetDevice();
-    if (pEnv->GetArchiverFactory() == nullptr)
+    GPUTestingEnvironment* pEnv     = GPUTestingEnvironment::GetInstance();
+    IRenderDevice*         pDevice  = pEnv->GetDevice();
+    IArchiverFactory*      pFactory = pEnv->GetArchiverFactory();
+    if (pFactory == nullptr)
+    {
         GTEST_SKIP() << "Archiver library is not loaded";
+    }
 
     GPUTestingEnvironment::ScopedReset AutoReset;
 
@@ -1640,34 +1651,41 @@ TEST(RenderStateCacheTest, CompressedShaders_Async)
     ASSERT_NE(pShaderSourceFactory, nullptr);
     auto pWhiteTexture = CreateWhiteTexture();
 
-    size_t UncompressedShaderSize = 0;
-    size_t UncompressedPSOSize    = 0;
-    for (auto Mode : {ARCHIVE_COMPRESSION_MODE_NONE, ARCHIVE_COMPRESSION_MODE_FAST, ARCHIVE_COMPRESSION_MODE_HIGH})
+    for (ARCHIVE_COMPRESSION_MODE Mode : {ARCHIVE_COMPRESSION_MODE_NONE, ARCHIVE_COMPRESSION_MODE_FAST, ARCHIVE_COMPRESSION_MODE_HIGH})
     {
         SCOPED_TRACE(Mode);
         RefCntAutoPtr<IDataBlob> pData;
         for (bool Load : {false, true})
         {
-            RenderStateCacheCreateInfo CacheCI{pDevice, pEnv->GetArchiverFactory()};
+            RenderStateCacheCreateInfo CacheCI{pDevice, pFactory};
             if (!Load)
+            {
                 CacheCI.CompressionMode = Mode;
+            }
 
             RefCntAutoPtr<IRenderStateCache> pCache;
             CreateRenderStateCache(CacheCI, &pCache);
             ASSERT_NE(pCache, nullptr);
             if (Load)
+            {
                 ASSERT_TRUE(pCache->Load(pData, ContentVersion));
+            }
 
             RefCntAutoPtr<IShader> pVS, pPS;
             CreateGraphicsShaders(pCache, pShaderSourceFactory, SHADER_COMPILE_FLAG_NONE, pVS, pPS, Load);
             ASSERT_NE(pVS, nullptr);
             ASSERT_NE(pPS, nullptr);
 
-            RefCntAutoPtr<IDataBlob> pShaders;
+            ArchiveStats ShaderStats;
             if (!Load)
             {
+                RefCntAutoPtr<IDataBlob> pShaders;
                 ASSERT_TRUE(pCache->WriteToBlob(ContentVersion, &pShaders));
-                ASSERT_NE(pShaders, nullptr);
+                ASSERT_TRUE(pFactory->GetArchiveStats(pShaders, ShaderStats));
+                EXPECT_EQ(ShaderStats.NumStandaloneShaders, 2u);
+                EXPECT_EQ(ShaderStats.NumGraphicsPipelines, 0u);
+                EXPECT_EQ(ShaderStats.UncompressedShaders.NumShaders + ShaderStats.CompressedShaders.NumShaders, 2u);
+                EXPECT_EQ(ShaderStats.CompressedShaders.NumShaders != 0, Mode != ARCHIVE_COMPRESSION_MODE_NONE);
             }
 
             GraphicsPipelineStateCreateInfo PSOCI;
@@ -1691,18 +1709,21 @@ TEST(RenderStateCacheTest, CompressedShaders_Async)
             }
 
             ASSERT_TRUE(pCache->WriteToBlob(~0u, &pData));
-            ASSERT_NE(pData, nullptr);
-            ASSERT_GT(pData->GetSize(), pShaders->GetSize());
-            const size_t PSOSize = pData->GetSize() - pShaders->GetSize();
+            ArchiveStats Stats;
+            ASSERT_TRUE(pFactory->GetArchiveStats(pData, Stats));
+            EXPECT_EQ(Stats.NumStandaloneShaders, ShaderStats.NumStandaloneShaders);
+            EXPECT_EQ(Stats.NumGraphicsPipelines, 1u);
+            EXPECT_GT(Stats.OriginalShaderDataSize, ShaderStats.OriginalShaderDataSize);
             if (Mode == ARCHIVE_COMPRESSION_MODE_NONE)
             {
-                UncompressedShaderSize = pShaders->GetSize();
-                UncompressedPSOSize    = PSOSize;
+                EXPECT_GT(Stats.UncompressedShaders.NumShaders, ShaderStats.UncompressedShaders.NumShaders);
+                EXPECT_EQ(Stats.CompressedShaders.NumShaders, 0u);
+                EXPECT_EQ(Stats.UncompressedShaders.DataSize, Stats.OriginalShaderDataSize);
             }
             else
             {
-                EXPECT_LT(pShaders->GetSize(), UncompressedShaderSize);
-                EXPECT_LT(PSOSize, UncompressedPSOSize);
+                EXPECT_GT(Stats.CompressedShaders.NumShaders, ShaderStats.CompressedShaders.NumShaders);
+                EXPECT_LT(Stats.UncompressedShaders.DataSize + Stats.CompressedShaders.DataSize, Stats.OriginalShaderDataSize);
             }
         }
     }

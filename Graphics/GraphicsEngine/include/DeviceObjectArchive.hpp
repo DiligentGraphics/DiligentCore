@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2026 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -30,6 +30,7 @@
 /// Implementation of the Diligent::DeviceObjectArchive class
 
 #include <array>
+#include <bitset>
 #include <vector>
 #include <unordered_map>
 
@@ -97,7 +98,8 @@ public:
         Count
     };
 
-    using TPRSNames = std::array<const char*, MAX_RESOURCE_SIGNATURES>;
+    using DeviceMask = std::bitset<static_cast<size_t>(DeviceType::Count)>;
+    using TPRSNames  = std::array<const char*, MAX_RESOURCE_SIGNATURES>;
 
     // Shader indices that identify patched PSO shaders in the archive's shader array.
     // Every PSO stores a shader index array in each device-sepcific data.
@@ -274,6 +276,8 @@ public:
     bool Deserialize(const CreateInfo& CI) noexcept;
     void Serialize(IFileStream* pStream, ARCHIVE_COMPRESSION_MODE CompressionMode = ARCHIVE_COMPRESSION_MODE_NONE) const;
     void Serialize(IDataBlob** ppDataBlob, ARCHIVE_COMPRESSION_MODE CompressionMode = ARCHIVE_COMPRESSION_MODE_NONE) const;
+
+    bool GetStats(ArchiveStats& Stats, DeviceMask Devices) const;
 
     std::string ToString() const;
 

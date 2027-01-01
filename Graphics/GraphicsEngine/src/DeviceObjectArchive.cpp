@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2026 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -129,6 +129,34 @@ struct ArchiveSerializer
     }
 };
 
+// Read the stored source or bytecode as a view into the record, without decompressing it.
+bool ReadShaderRecord(const DeviceObjectArchive::ShaderData& Shader, ShaderCreateInfo& CI)
+{
+    // SerializeCI only populates the active payload pointer. CI may be reused across shaders.
+    CI.Source   = nullptr;
+    CI.ByteCode = nullptr;
+    Serializer<SerializerMode::Read> Reader{Shader.Data};
+    return ShaderSerializer<SerializerMode::Read>::SerializeCI(Reader, CI) && Reader.IsEnded();
+}
+
+bool AccumulateShaderStats(const std::vector<DeviceObjectArchive::ShaderData>& Shaders, ArchiveStats& Stats)
+{
+    for (const DeviceObjectArchive::ShaderData& Shader : Shaders)
+    {
+        ShaderCreateInfo CI;
+        if (!ReadShaderRecord(Shader, CI))
+            return false;
+
+        const size_t        Size         = CI.ByteCode != nullptr ? CI.ByteCodeSize : CI.SourceLength;
+        const bool          IsCompressed = Shader.UncompressedSize != 0;
+        ArchiveShaderStats& Group        = IsCompressed ? Stats.CompressedShaders : Stats.UncompressedShaders;
+        ++Group.NumShaders;
+        Group.DataSize += Size;
+        Stats.OriginalShaderDataSize += IsCompressed ? Shader.UncompressedSize : Size;
+    }
+    return true;
+}
+
 bool CompressShader(const DeviceObjectArchive::ShaderData& Shader,
                     ARCHIVE_COMPRESSION_MODE               Mode,
                     std::vector<char>&                     Scratch,
@@ -140,9 +168,8 @@ bool CompressShader(const DeviceObjectArchive::ShaderData& Shader,
     if (Shader.UncompressedSize != 0)
         return true;
 
-    ShaderCreateInfo                 CI;
-    Serializer<SerializerMode::Read> Reader{Shader.Data};
-    if (!ShaderSerializer<SerializerMode::Read>::SerializeCI(Reader, CI) || !Reader.IsEnded())
+    ShaderCreateInfo CI;
+    if (!ReadShaderRecord(Shader, CI))
         return false;
 
     const bool   IsBytecode = CI.ByteCode != nullptr;
@@ -438,11 +465,7 @@ bool DeviceObjectArchive::GetShaderCreateInfo(DeviceType Type, size_t Idx, Shade
     if (Idx >= Shaders.size() || !Shaders[Idx].Data)
         return false;
 
-    // SerializeCI only populates the active payload pointer. CI may be reused across shaders.
-    CI.Source   = nullptr;
-    CI.ByteCode = nullptr;
-    Serializer<SerializerMode::Read> Reader{Shaders[Idx].Data};
-    if (!ShaderSerializer<SerializerMode::Read>::SerializeCI(Reader, CI) || !Reader.IsEnded())
+    if (!ReadShaderRecord(Shaders[Idx], CI))
     {
         LOG_ERROR_MESSAGE("Failed to deserialize shader create info. Archive file may be corrupted or invalid.");
         return false;
@@ -485,6 +508,40 @@ bool DeviceObjectArchive::GetShaderCreateInfo(DeviceType Type, size_t Idx, Shade
         CI.Source       = DecompressionBuffer.Ptr<char>();
         CI.SourceLength = UncompressedSize;
     }
+    return true;
+}
+
+bool DeviceObjectArchive::GetStats(ArchiveStats& Stats, DeviceMask Devices) const
+{
+    ArchiveStats Result;
+    Result.ArchiveSize = m_pArchiveData ? m_pArchiveData->GetSize() : 0;
+
+    static_assert(static_cast<size_t>(ResourceType::Count) == 8, "Please handle the new resource type below");
+    for (const auto& Res : m_NamedResources)
+    {
+        switch (Res.first.GetType())
+        {
+                // clang-format off
+            case ResourceType::StandaloneShader:   ++Result.NumStandaloneShaders;   break;
+            case ResourceType::ResourceSignature:  ++Result.NumResourceSignatures;  break;
+            case ResourceType::GraphicsPipeline:   ++Result.NumGraphicsPipelines;   break;
+            case ResourceType::ComputePipeline:    ++Result.NumComputePipelines;    break;
+            case ResourceType::RayTracingPipeline: ++Result.NumRayTracingPipelines; break;
+            case ResourceType::TilePipeline:       ++Result.NumTilePipelines;       break;
+            case ResourceType::RenderPass:         ++Result.NumRenderPasses;        break;
+                // clang-format on
+            default:
+                return false;
+        }
+    }
+
+    for (size_t Dev = 0; Dev < Devices.size(); ++Dev)
+    {
+        if (Devices[Dev] && !AccumulateShaderStats(m_DeviceShaders[Dev], Result))
+            return false;
+    }
+
+    Stats = Result;
     return true;
 }
 
@@ -622,9 +679,8 @@ std::string DeviceObjectArchive::ToString() const
                 {
                     MaxSize = std::max(MaxSize, Shader.Data.Size());
 
-                    ShaderCreateInfo                 ShaderCI;
-                    Serializer<SerializerMode::Read> ShaderSer{Shader.Data};
-                    if (ShaderSerializer<SerializerMode::Read>::SerializeCI(ShaderSer, ShaderCI))
+                    ShaderCreateInfo ShaderCI;
+                    if (ReadShaderRecord(Shader, ShaderCI))
                     {
                         ShaderNames.emplace_back(std::string{'\''} + ShaderCI.Desc.Name + '\'');
                     }

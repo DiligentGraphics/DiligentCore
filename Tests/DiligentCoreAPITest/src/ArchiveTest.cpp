@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2026 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -304,6 +304,11 @@ TEST(ArchiveTest, RemoveDeviceData)
     {
         RefCntAutoPtr<IDataBlob> pResArhive;
         ASSERT_TRUE(pArchiverFactory->RemoveDeviceData(pArchive1, CurrentDeviceFlag, &pResArhive));
+
+        // Removing a backend leaves the named signatures in the archive.
+        ArchiveStats Stats;
+        ASSERT_TRUE(pArchiverFactory->GetArchiveStats(pResArhive, Stats, CurrentDeviceFlag));
+        EXPECT_EQ(Stats.NumResourceSignatures, 2u);
 
         // PRS creation must fail
         UnpackPRS(pResArhive, PRS1Name, PRS2Name, nullptr, nullptr);
@@ -783,6 +788,18 @@ void SerializeShaderArchive(IArchiver*                pArchiver,
     {
         EXPECT_LT(pArchive->GetSize(), pUncompressed->GetSize());
 
+        IArchiverFactory* pFactory = GPUTestingEnvironment::GetInstance()->GetArchiverFactory();
+        ArchiveStats      Original, Packed;
+        ASSERT_TRUE(pFactory->GetArchiveStats(pUncompressed, Original));
+        ASSERT_TRUE(pFactory->GetArchiveStats(pArchive, Packed));
+        EXPECT_EQ(Original.CompressedShaders.NumShaders, 0u);
+        EXPECT_EQ(Original.CompressedShaders.DataSize, 0u);
+        EXPECT_EQ(Original.UncompressedShaders.DataSize, Original.OriginalShaderDataSize);
+        EXPECT_EQ(Packed.UncompressedShaders.NumShaders + Packed.CompressedShaders.NumShaders, Original.UncompressedShaders.NumShaders);
+        EXPECT_GT(Packed.CompressedShaders.NumShaders, 0u);
+        EXPECT_EQ(Packed.OriginalShaderDataSize, Original.OriginalShaderDataSize);
+        EXPECT_LT(Packed.UncompressedShaders.DataSize + Packed.CompressedShaders.DataSize, Packed.OriginalShaderDataSize);
+
         RefCntAutoPtr<DataBlobImpl>     pStreamData = DataBlobImpl::Create();
         RefCntAutoPtr<MemoryFileStream> pStream     = MemoryFileStream::Create(pStreamData);
         ASSERT_TRUE(pArchiver->SerializeToStream(ContentVersion, pStream, CompressionMode));
@@ -1252,6 +1269,44 @@ TEST(ArchiveTest, GraphicsPipeline_CompressedShaders_Async)
     TestGraphicsPipeline(PSO_ARCHIVE_FLAG_NONE, /*CompileAsync = */ true, ARCHIVE_COMPRESSION_MODE_HIGH);
 }
 
+// Each backend stores one vertex and one pixel shader. The named shader count is archive-wide.
+void VerifyShaderArchiveStats(IArchiverFactory* pFactory, const IDataBlob* pArchive)
+{
+    ArchiveStats Stats;
+    ASSERT_TRUE(pFactory->GetArchiveStats(pArchive, Stats));
+    EXPECT_EQ(Stats.NumStandaloneShaders, 2u);
+    EXPECT_EQ(Stats.ArchiveSize, pArchive->GetSize());
+
+    Uint64 StoredSize   = 0;
+    Uint64 OriginalSize = 0;
+    for (ARCHIVE_DEVICE_DATA_FLAGS Flags = GetDeviceBits(); Flags != 0;)
+    {
+        const ARCHIVE_DEVICE_DATA_FLAGS Flag = ExtractLSB(Flags);
+        ArchiveStats                    DeviceStats;
+        ASSERT_TRUE(pFactory->GetArchiveStats(pArchive, DeviceStats, Flag));
+        EXPECT_EQ(DeviceStats.UncompressedShaders.NumShaders + DeviceStats.CompressedShaders.NumShaders, 2u);
+        EXPECT_GT(DeviceStats.OriginalShaderDataSize, 0u);
+
+        // OpenGL and GLES share one set of shaders.
+        if (Flag != ARCHIVE_DEVICE_DATA_FLAG_GLES)
+        {
+            StoredSize += DeviceStats.UncompressedShaders.DataSize + DeviceStats.CompressedShaders.DataSize;
+            OriginalSize += DeviceStats.OriginalShaderDataSize;
+        }
+    }
+    EXPECT_EQ(Stats.UncompressedShaders.DataSize + Stats.CompressedShaders.DataSize, StoredSize);
+    EXPECT_EQ(Stats.OriginalShaderDataSize, OriginalSize);
+
+    ASSERT_TRUE(pFactory->GetArchiveStats(pArchive, Stats, ARCHIVE_DEVICE_DATA_FLAG_NONE));
+    EXPECT_EQ(Stats.NumStandaloneShaders, 2u);
+    EXPECT_EQ(Stats.ArchiveSize, pArchive->GetSize());
+    EXPECT_EQ(Stats.UncompressedShaders.NumShaders, 0u);
+    EXPECT_EQ(Stats.CompressedShaders.NumShaders, 0u);
+    EXPECT_EQ(Stats.UncompressedShaders.DataSize, 0u);
+    EXPECT_EQ(Stats.CompressedShaders.DataSize, 0u);
+    EXPECT_EQ(Stats.OriginalShaderDataSize, 0u);
+}
+
 void ArchiveGraphicsShaders(bool CompileAsync, ARCHIVE_COMPRESSION_MODE CompressionMode = ARCHIVE_COMPRESSION_MODE_NONE)
 {
     GPUTestingEnvironment* pEnv             = GPUTestingEnvironment::GetInstance();
@@ -1305,6 +1360,8 @@ void ArchiveGraphicsShaders(bool CompileAsync, ARCHIVE_COMPRESSION_MODE Compress
     RefCntAutoPtr<IDataBlob> pArchive;
     ASSERT_NO_FATAL_FAILURE(SerializeShaderArchive(pArchiver, CompressionMode, pArchive));
     EXPECT_TRUE(pArchiverFactory->PrintArchiveContent(pArchive));
+
+    ASSERT_NO_FATAL_FAILURE(VerifyShaderArchiveStats(pArchiverFactory, pArchive));
 
     EXPECT_FALSE(pArchiver->IsEmpty());
     pArchiver->Reset();
@@ -1649,6 +1706,11 @@ void TestComputePipeline(PSO_ARCHIVE_FLAGS ArchiveFlags, bool CompileAsync = fal
                 pArchiver->SerializeToBlob(ContentVersion, &pArchive);
                 ASSERT_NE(pArchive, nullptr);
                 EXPECT_TRUE(pArchiverFactory->PrintArchiveContent(pArchive));
+
+                ArchiveStats Stats;
+                ASSERT_TRUE(pArchiverFactory->GetArchiveStats(pArchive, Stats));
+                EXPECT_EQ(Stats.NumComputePipelines, 1u);
+                EXPECT_EQ(Stats.NumResourceSignatures, (ArchiveFlags & PSO_ARCHIVE_FLAG_DO_NOT_PACK_SIGNATURES) ? 0u : 1u);
             }
 
             if (ArchiveFlags & PSO_ARCHIVE_FLAG_DO_NOT_PACK_SIGNATURES)
@@ -1895,6 +1957,10 @@ void TestRayTracingPipeline(bool CompileAsync = false, bool UseCurrentDeviceArch
         RefCntAutoPtr<IDataBlob> pArchive;
         pArchiver->SerializeToBlob(ContentVersion, &pArchive);
         ASSERT_NE(pArchive, nullptr);
+
+        ArchiveStats Stats;
+        ASSERT_TRUE(pArchiverFactory->GetArchiveStats(pArchive, Stats));
+        EXPECT_EQ(Stats.NumRayTracingPipelines, 1u);
 
         EXPECT_TRUE(pArchiverFactory->PrintArchiveContent(pArchive));
         pDearchiver->LoadArchive(pArchive, ContentVersion);
@@ -2925,17 +2991,26 @@ TEST(ArchiveTest, MergeArchives)
     }
 
     {
-        // Compare against the same archive reserialized alone since resource order can affect padding.
-        const IDataBlob*         ppArchives[] = {pArchive, pPRSArchive1, pPRSArchive2, pShaderArchive1, pShaderArchive2, pGraphicsArchive};
-        RefCntAutoPtr<IDataBlob> pSingle;
-        ASSERT_TRUE(pArchiverFactory->MergeArchives(ppArchives, 1, &pSingle));
-        ASSERT_NE(pSingle, nullptr);
+        ArchiveStats Stats;
+        ASSERT_TRUE(pArchiverFactory->GetArchiveStats(pArchive, Stats));
+        EXPECT_EQ(Stats.NumStandaloneShaders, 3u);
+        EXPECT_EQ(Stats.NumGraphicsPipelines, 1u);
+        EXPECT_EQ(Stats.NumRenderPasses, 1u);
+        EXPECT_GT(Stats.UncompressedShaders.NumShaders, 0u);
+        EXPECT_GT(Stats.CompressedShaders.NumShaders, 0u);
 
         // Merging the original inputs again must not append unreachable shader records.
+        const IDataBlob*         ppArchives[] = {pArchive, pPRSArchive1, pPRSArchive2, pShaderArchive1, pShaderArchive2, pGraphicsArchive};
         RefCntAutoPtr<IDataBlob> pArchive2;
         ASSERT_TRUE(pArchiverFactory->MergeArchives(ppArchives, _countof(ppArchives), &pArchive2));
         ASSERT_NE(pArchive2, nullptr);
-        EXPECT_EQ(pArchive2->GetSize(), pSingle->GetSize());
+        ArchiveStats MergedStats;
+        ASSERT_TRUE(pArchiverFactory->GetArchiveStats(pArchive2, MergedStats));
+        EXPECT_EQ(MergedStats.UncompressedShaders.NumShaders, Stats.UncompressedShaders.NumShaders);
+        EXPECT_EQ(MergedStats.UncompressedShaders.DataSize, Stats.UncompressedShaders.DataSize);
+        EXPECT_EQ(MergedStats.CompressedShaders.NumShaders, Stats.CompressedShaders.NumShaders);
+        EXPECT_EQ(MergedStats.CompressedShaders.DataSize, Stats.CompressedShaders.DataSize);
+        EXPECT_EQ(MergedStats.OriginalShaderDataSize, Stats.OriginalShaderDataSize);
     }
 
     pPRSArchive1.Release();

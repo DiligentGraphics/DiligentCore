@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2026 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -917,6 +917,17 @@ TEST(PSOSerializerTest, CompressedShaders)
         EXPECT_LT(Stored[1].Data.Size(), Shaders[1].Data.Size());
         EXPECT_LT(Stored[2].Data.Size(), Shaders[2].Data.Size());
 
+        DeviceObjectArchive::DeviceMask Devices;
+        Devices.set(static_cast<size_t>(Dev));
+        ArchiveStats Stats;
+        ASSERT_TRUE(Loaded.GetStats(Stats, Devices));
+        EXPECT_EQ(Stats.UncompressedShaders.NumShaders, 1u);
+        EXPECT_EQ(Stats.UncompressedShaders.DataSize, 256u);
+        EXPECT_EQ(Stats.CompressedShaders.NumShaders, 2u);
+        EXPECT_GT(Stats.CompressedShaders.DataSize, 0u);
+        EXPECT_EQ(Stats.OriginalShaderDataSize, 256u + Source.size() + Bytes.size());
+        EXPECT_LT(Stats.UncompressedShaders.DataSize + Stats.CompressedShaders.DataSize, Stats.OriginalShaderDataSize);
+
         // Copying device data must preserve both the stored bytes and their original sizes.
         DeviceObjectArchive Copy;
         Copy.AppendDeviceData(Loaded, Dev);
@@ -1078,6 +1089,11 @@ TEST(PSOSerializerTest, CorruptCompressedShader)
 
     // Inspecting metadata must not decode the damaged shader.
     EXPECT_NE(Loaded.ToString().find("Corrupt shader"), std::string::npos);
+    ArchiveStats Stats;
+    ASSERT_TRUE(Loaded.GetStats(Stats, DeviceObjectArchive::DeviceMask{}.set()));
+    EXPECT_EQ(Stats.CompressedShaders.NumShaders, 1u);
+    EXPECT_EQ(Stats.CompressedShaders.DataSize, StoredCI.SourceLength);
+    EXPECT_EQ(Stats.OriginalShaderDataSize, Source.size());
 
     SerializedData   Storage;
     ShaderCreateInfo DecodedCI;

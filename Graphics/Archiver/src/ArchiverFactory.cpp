@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -144,6 +144,11 @@ public:
     virtual void DILIGENT_CALL_TYPE SetBreakOnError(bool BreakOnError) const override final;
 
     virtual void DILIGENT_CALL_TYPE SetMemoryAllocator(IMemoryAllocator* pAllocator) const override final;
+
+    virtual Bool DILIGENT_CALL_TYPE GetArchiveStats(
+        const IDataBlob*          pArchive,
+        ArchiveStats&             Stats,
+        ARCHIVE_DEVICE_DATA_FLAGS DeviceFlags) const override final;
 
 private:
     DummyReferenceCounters<ArchiverFactoryImpl> m_RefCounters;
@@ -354,6 +359,29 @@ void ArchiverFactoryImpl::SetBreakOnError(bool BreakOnError) const
 void ArchiverFactoryImpl::SetMemoryAllocator(IMemoryAllocator* pAllocator) const
 {
     SetRawAllocator(pAllocator);
+}
+
+Bool ArchiverFactoryImpl::GetArchiveStats(const IDataBlob*          pArchive,
+                                          ArchiveStats&             Stats,
+                                          ARCHIVE_DEVICE_DATA_FLAGS DeviceFlags) const
+{
+    Stats = {};
+    if (pArchive == nullptr || (DeviceFlags & ~ARCHIVE_DEVICE_DATA_FLAG_ALL) != 0)
+        return false;
+
+    // OpenGL and OpenGL ES share one set of device data.
+    DeviceObjectArchive::DeviceMask Devices;
+    while (DeviceFlags != ARCHIVE_DEVICE_DATA_FLAG_NONE)
+    {
+        const DeviceObjectArchive::DeviceType Type = ArchiveDeviceDataFlagToArchiveDeviceType(ExtractLSB(DeviceFlags));
+        Devices.set(static_cast<size_t>(Type));
+    }
+
+    DeviceObjectArchive Archive;
+    if (!Archive.Deserialize(DeviceObjectArchive::CreateInfo{pArchive}))
+        return false;
+
+    return Archive.GetStats(Stats, Devices);
 }
 
 } // namespace

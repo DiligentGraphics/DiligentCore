@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2025 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -352,6 +352,19 @@ DILIGENT_BEGIN_INTERFACE(IArchiverFactory, IObject)
     /// are destroyed.
     VIRTUAL void METHOD(SetMemoryAllocator)(THIS_
                                             IMemoryAllocator* pAllocator) CONST PURE;
+
+    /// Reads archive statistics without decompressing shaders.
+
+    /// \param [in]  pArchive    - Serialized archive to inspect.
+    /// \param [out] Stats       - Archive statistics, see Diligent::ArchiveStats.
+    /// \param [in]  DeviceFlags - Devices to include in the shader record counts and sizes.
+    ///                            OpenGL and OpenGL ES share the same data and are counted once.
+    ///                            Use ARCHIVE_DEVICE_DATA_FLAG_NONE to query only archive-wide statistics.
+    /// \return     True on success, or false if the statistics could not be read.
+    VIRTUAL Bool METHOD(GetArchiveStats)(THIS_
+                                         const IDataBlob*          pArchive,
+                                         ArchiveStats REF          Stats,
+                                         ARCHIVE_DEVICE_DATA_FLAGS DeviceFlags DEFAULT_VALUE(ARCHIVE_DEVICE_DATA_FLAG_ALL)) CONST PURE;
 };
 DILIGENT_END_INTERFACE
 
@@ -369,6 +382,7 @@ DILIGENT_END_INTERFACE
 #    define IArchiverFactory_SetMessageCallback(This, ...)                      CALL_IFACE_METHOD(ArchiverFactory, SetMessageCallback,                     This, __VA_ARGS__)
 #    define IArchiverFactory_SetBreakOnError(This, ...)                         CALL_IFACE_METHOD(ArchiverFactory, SetBreakOnError,                        This, __VA_ARGS__)
 #    define IArchiverFactory_SetMemoryAllocator(This, ...)                      CALL_IFACE_METHOD(ArchiverFactory, SetMemoryAllocator,                     This, __VA_ARGS__)
+#    define IArchiverFactory_GetArchiveStats(This, ...)                         CALL_IFACE_METHOD(ArchiverFactory, GetArchiveStats,                        This, __VA_ARGS__)
 
 #endif
 

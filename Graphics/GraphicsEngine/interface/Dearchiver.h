@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2026 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -89,6 +89,62 @@ DILIGENT_TYPED_ENUM(ARCHIVE_COMPRESSION_MODE, Uint8)
     /// Favor smaller archives at the cost of slower compression.
     ARCHIVE_COMPRESSION_MODE_HIGH
 };
+
+
+/// Shader records stored in one compression group.
+struct ArchiveShaderStats
+{
+    /// Number of shader records. Multiple resources can share one record.
+    Uint32 NumShaders DEFAULT_INITIALIZER(0);
+
+    /// Stored shader source and bytecode size in bytes, excluding metadata.
+    Uint64 DataSize DEFAULT_INITIALIZER(0);
+};
+typedef struct ArchiveShaderStats ArchiveShaderStats;
+
+
+/// Statistics for a serialized device object archive.
+
+/// Named resource counts and ArchiveSize cover the entire archive.
+/// For the selected devices, each stored shader record belongs to exactly one
+/// of the two groups below. Add their counts or sizes to get the respective
+/// totals across standalone shaders and patched pipeline shaders.
+struct ArchiveStats
+{
+    /// Number of named shaders that can be retrieved with IDearchiver::UnpackShader().
+    Uint32 NumStandaloneShaders DEFAULT_INITIALIZER(0);
+
+    /// Number of pipeline resource signatures.
+    Uint32 NumResourceSignatures DEFAULT_INITIALIZER(0);
+
+    /// Number of graphics and mesh pipelines.
+    Uint32 NumGraphicsPipelines DEFAULT_INITIALIZER(0);
+
+    /// Number of compute pipelines.
+    Uint32 NumComputePipelines DEFAULT_INITIALIZER(0);
+
+    /// Number of ray tracing pipelines.
+    Uint32 NumRayTracingPipelines DEFAULT_INITIALIZER(0);
+
+    /// Number of tile pipelines.
+    Uint32 NumTilePipelines DEFAULT_INITIALIZER(0);
+
+    /// Number of render passes.
+    Uint32 NumRenderPasses DEFAULT_INITIALIZER(0);
+
+    /// Shaders stored in their original form, including those that did not shrink during compression.
+    ArchiveShaderStats UncompressedShaders DEFAULT_INITIALIZER({});
+
+    /// Shaders stored in compressed form.
+    ArchiveShaderStats CompressedShaders DEFAULT_INITIALIZER({});
+
+    /// Total size in bytes of the original shader source and bytecode for both groups before compression.
+    Uint64 OriginalShaderDataSize DEFAULT_INITIALIZER(0);
+
+    /// Total size in bytes of the archive blob, including headers, names, metadata and padding.
+    Uint64 ArchiveSize DEFAULT_INITIALIZER(0);
+};
+typedef struct ArchiveStats ArchiveStats;
 
 
 /// Pipeline state archive flags
