@@ -1,5 +1,5 @@
 /*
- *  Copyright 2024-2026 Diligent Graphics LLC
+ *  Copyright 2024-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -29,6 +29,7 @@
 /// \file
 /// Definition of the Diligent::RenderStateCacheImpl class
 
+#include <atomic>
 #include <unordered_map>
 #include <mutex>
 
@@ -110,6 +111,10 @@ public:
         return m_ReloadVersion;
     }
 
+    virtual void DILIGENT_CALL_TYPE GetStats(RenderStateCacheStats& Stats) const override final;
+
+    virtual void DILIGENT_CALL_TYPE ClearStats() override final;
+
     bool CreateShaderInternal(const ShaderCreateInfo& ShaderCI,
                               IShader**               ppShader);
 
@@ -120,6 +125,27 @@ public:
     RefCntAutoPtr<IShader> FindReloadableShader(IShader* pShader);
 
 private:
+    struct LookupCounters
+    {
+        std::atomic<Uint64> NumMemoryHits{0};
+        std::atomic<Uint64> NumArchiveHits{0};
+        std::atomic<Uint64> NumMisses{0};
+
+        void GetStats(RenderStateCacheLookupStats& Stats) const
+        {
+            Stats.NumMemoryHits  = NumMemoryHits.load(std::memory_order_relaxed);
+            Stats.NumArchiveHits = NumArchiveHits.load(std::memory_order_relaxed);
+            Stats.NumMisses      = NumMisses.load(std::memory_order_relaxed);
+        }
+
+        void Clear()
+        {
+            NumMemoryHits.store(0, std::memory_order_relaxed);
+            NumArchiveHits.store(0, std::memory_order_relaxed);
+            NumMisses.store(0, std::memory_order_relaxed);
+        }
+    };
+
     static std::string MakeHashStr(const char* Name, const XXH128Hash& Hash);
 
     template <typename CreateInfoType>
@@ -152,6 +178,9 @@ private:
 
     std::mutex                                                          m_ReloadablePipelinesMtx;
     std::unordered_map<UniqueIdentifier, RefCntWeakPtr<IPipelineState>> m_ReloadablePipelines;
+
+    LookupCounters m_ShaderStats;
+    LookupCounters m_PipelineStats;
 
     Uint32 m_ReloadVersion = 0;
 };

@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2026 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -52,6 +52,9 @@ void TestRenderStateCacheCInterface()
     IRenderStateCache_CreateTilePipelineState(pCache, (TilePipelineStateCreateInfo*)NULL, &pPSO);
     IRenderStateCache_WriteToBlob(pCache, 1234, (IDataBlob**)NULL);
     IRenderStateCache_WriteToStream(pCache, 1234, (IFileStream*)NULL);
+    RenderStateCacheStats Stats;
+    IRenderStateCache_GetStats(pCache, &Stats);
+    IRenderStateCache_ClearStats(pCache);
     IRenderStateCache_Reset(pCache);
     IRenderStateCache_Reload(pCache, NULL, NULL);
     Uint32 Ver = IRenderStateCache_GetContentVersion(pCache);

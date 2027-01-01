@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2026 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -107,6 +107,19 @@ void RenderStateCacheImpl::Reset()
     m_ReloadableShaders.clear();
     m_Pipelines.clear();
     m_ReloadablePipelines.clear();
+    ClearStats();
+}
+
+void RenderStateCacheImpl::GetStats(RenderStateCacheStats& Stats) const
+{
+    m_ShaderStats.GetStats(Stats.Shaders);
+    m_PipelineStats.GetStats(Stats.Pipelines);
+}
+
+void RenderStateCacheImpl::ClearStats()
+{
+    m_ShaderStats.Clear();
+    m_PipelineStats.Clear();
 }
 
 RefCntAutoPtr<IShader> RenderStateCacheImpl::FindReloadableShader(IShader* pShader)
@@ -370,6 +383,7 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
         {
             if (RefCntAutoPtr<IShader> pShader = it->second.Lock())
             {
+                m_ShaderStats.NumMemoryHits.fetch_add(1, std::memory_order_relaxed);
                 *ppShader = pShader.Detach();
                 RENDER_STATE_CACHE_LOG(RENDER_STATE_CACHE_LOG_LEVEL_VERBOSE, "Reusing existing shader '", (ShaderCI.Desc.Name ? ShaderCI.Desc.Name : ""), "'.");
                 return true;
@@ -427,6 +441,7 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
         {
             if (pShader->GetDesc() == ShaderCI.Desc)
             {
+                m_ShaderStats.NumArchiveHits.fetch_add(1, std::memory_order_relaxed);
                 RENDER_STATE_CACHE_LOG(RENDER_STATE_CACHE_LOG_LEVEL_VERBOSE, "Found shader '", HashStr, "' in the archive.");
                 *ppShader = pShader.Detach();
                 return true;
@@ -442,7 +457,7 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
 
     // Next, try to find the shader in the archiver
     RefCntAutoPtr<IShader> pArchivedShader{m_pArchiver->GetShader(HashStr.c_str())};
-    const bool             FoundInArchive = (pArchivedShader != nullptr);
+    const bool             FoundInArchiver = (pArchivedShader != nullptr);
     if (!pArchivedShader)
     {
         ShaderCreateInfo ArchiveShaderCI = ShaderCI;
@@ -470,7 +485,6 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
                 if (pShader->GetDesc() == ShaderCI.Desc)
                 {
                     *ppShader = pShader.Detach();
-                    return FoundInArchive;
                 }
                 else
                 {
@@ -486,6 +500,14 @@ bool RenderStateCacheImpl::CreateShaderInternal(const ShaderCreateInfo& ShaderCI
         }
     }
 
+    // The archiver retains device shaders until the next export.
+    if (FoundInArchiver && *ppShader != nullptr)
+    {
+        m_ShaderStats.NumMemoryHits.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+
+    m_ShaderStats.NumMisses.fetch_add(1, std::memory_order_relaxed);
     if (*ppShader == nullptr)
     {
         m_pDevice->CreateShader(ShaderCI, ppShader);
@@ -833,6 +855,7 @@ bool RenderStateCacheImpl::CreatePipelineStateInternal(const CreateInfoType& PSO
         {
             if (RefCntAutoPtr<IPipelineState> pPSO = it->second.Lock())
             {
+                m_PipelineStats.NumMemoryHits.fetch_add(1, std::memory_order_relaxed);
                 *ppPipelineState = pPSO.Detach();
                 RENDER_STATE_CACHE_LOG(RENDER_STATE_CACHE_LOG_LEVEL_VERBOSE, "Reusing existing pipeline '", (PSOCreateInfo.PSODesc.Name ? PSOCreateInfo.PSODesc.Name : ""), "'.");
                 return true;
@@ -899,6 +922,8 @@ bool RenderStateCacheImpl::CreatePipelineStateInternal(const CreateInfoType& PSO
 
     if (*ppPipelineState == nullptr)
     {
+        // An entry in the archiver can avoid duplicate serialization, but the device still has to create the pipeline.
+        m_PipelineStats.NumMisses.fetch_add(1, std::memory_order_relaxed);
         m_pDevice->CreatePipelineState(PSOCreateInfo, ppPipelineState);
         if (*ppPipelineState == nullptr)
             return false;
@@ -911,6 +936,7 @@ bool RenderStateCacheImpl::CreatePipelineStateInternal(const CreateInfoType& PSO
 
     if (FoundInCache)
     {
+        m_PipelineStats.NumArchiveHits.fetch_add(1, std::memory_order_relaxed);
         RENDER_STATE_CACHE_LOG(RENDER_STATE_CACHE_LOG_LEVEL_VERBOSE, "Found pipeline '", HashStr, "' in the archive.");
         return true;
     }

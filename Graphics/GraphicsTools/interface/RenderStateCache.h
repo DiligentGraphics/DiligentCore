@@ -1,5 +1,5 @@
 /*
- *  Copyright 2019-2026 Diligent Graphics LLC
+ *  Copyright 2019-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -147,6 +147,33 @@ struct RenderStateCacheCreateInfo
 };
 typedef struct RenderStateCacheCreateInfo RenderStateCacheCreateInfo;
 
+/// Each resolved cache lookup contributes to exactly one counter.
+struct RenderStateCacheLookupStats
+{
+    /// Number of lookups that reused an existing object in memory.
+    Uint64 NumMemoryHits DEFAULT_INITIALIZER(0);
+
+    /// Number of lookups that retrieved an object from a serialized archive.
+    Uint64 NumArchiveHits DEFAULT_INITIALIZER(0);
+
+    /// Number of lookups that found neither a reusable object nor usable archive data.
+
+    /// A miss counts even if subsequent creation or serialization fails.
+    Uint64 NumMisses DEFAULT_INITIALIZER(0);
+};
+typedef struct RenderStateCacheLookupStats RenderStateCacheLookupStats;
+
+/// Render state cache lookup statistics.
+struct RenderStateCacheStats
+{
+    /// Shader lookup statistics.
+    RenderStateCacheLookupStats Shaders DEFAULT_INITIALIZER({});
+
+    /// Pipeline state lookup statistics across all pipeline types.
+    RenderStateCacheLookupStats Pipelines DEFAULT_INITIALIZER({});
+};
+typedef struct RenderStateCacheStats RenderStateCacheStats;
+
 #include "../../../Primitives/interface/DefineRefMacro.h"
 
 /// Type of the callback function called by the IRenderStateCache::Reload method.
@@ -281,7 +308,7 @@ DILIGENT_BEGIN_INTERFACE(IRenderStateCache, IObject)
                                        IFileStream* pStream) PURE;
 
 
-    /// Resets the cache to default state.
+    /// Resets the cache to its default state and clears the lookup statistics.
     VIRTUAL void METHOD(Reset)(THIS) PURE;
 
     /// Reloads render states in the cache.
@@ -309,6 +336,20 @@ DILIGENT_BEGIN_INTERFACE(IRenderStateCache, IObject)
 
     /// The reload version is incremented every time the cache is reloaded.
     VIRTUAL Uint32 METHOD(GetReloadVersion)(THIS) CONST PURE;
+
+    /// Returns cumulative shader and pipeline lookup statistics.
+
+    /// Lookups include those performed by Reload(). If a pipeline lookup is deferred
+    /// while shaders compile, it is counted when the lookup takes place.
+    /// Each counter is read independently without waiting for pending requests.
+    VIRTUAL void METHOD(GetStats)(THIS_
+                                  RenderStateCacheStats REF Stats) CONST PURE;
+
+    /// Clears the lookup counters while preserving all cached objects and loaded archives.
+
+    /// Each counter is cleared independently. For an exact measurement interval,
+    /// call this method when no lookups are in progress.
+    VIRTUAL void METHOD(ClearStats)(THIS) PURE;
 };
 DILIGENT_END_INTERFACE
 
@@ -329,6 +370,8 @@ DILIGENT_END_INTERFACE
 #    define IRenderStateCache_Reload(This, ...)                        CALL_IFACE_METHOD(RenderStateCache, Reload,                       This, __VA_ARGS__)
 #    define IRenderStateCache_GetContentVersion(This)                  CALL_IFACE_METHOD(RenderStateCache, GetContentVersion,            This)
 #    define IRenderStateCache_GetReloadVersion(This)                   CALL_IFACE_METHOD(RenderStateCache, GetReloadVersion,             This)
+#    define IRenderStateCache_GetStats(This, ...)                      CALL_IFACE_METHOD(RenderStateCache, GetStats,                     This, __VA_ARGS__)
+#    define IRenderStateCache_ClearStats(This)                         CALL_IFACE_METHOD(RenderStateCache, ClearStats,                   This)
 // clang-format on
 
 #endif

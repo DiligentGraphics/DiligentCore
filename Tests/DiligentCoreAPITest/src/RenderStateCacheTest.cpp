@@ -655,6 +655,11 @@ void TestBrokenShader(bool CompileAsync)
             EXPECT_EQ(pShader, nullptr);
         }
 
+        // A lookup miss still counts when compilation fails.
+        RenderStateCacheStats Stats;
+        pCache->GetStats(Stats);
+        EXPECT_EQ(Stats.Shaders.NumMisses, 1u);
+
         if (HotReload)
             EXPECT_EQ(pCache->Reload(), 0u);
     }
@@ -762,6 +767,20 @@ void CreateGraphicsPSO(IRenderStateCache* pCache, bool PresentInCache, IShader* 
     }
 }
 
+// The first request for a pipeline and its shaders must resolve exactly once,
+// even if the pipeline lookup is deferred until its shaders are ready.
+void VerifyFirstPipelineLookups(IRenderStateCache* pCache, Uint32 NumShaders, bool Loaded)
+{
+    RenderStateCacheStats Stats;
+    pCache->GetStats(Stats);
+    EXPECT_EQ(Stats.Shaders.NumMemoryHits, 0u);
+    EXPECT_EQ(Stats.Shaders.NumArchiveHits, Loaded ? NumShaders : 0u);
+    EXPECT_EQ(Stats.Shaders.NumMisses, Loaded ? 0u : NumShaders);
+    EXPECT_EQ(Stats.Pipelines.NumMemoryHits, 0u);
+    EXPECT_EQ(Stats.Pipelines.NumArchiveHits, Loaded ? 1u : 0u);
+    EXPECT_EQ(Stats.Pipelines.NumMisses, Loaded ? 0u : 1u);
+}
+
 void TestGraphicsPSO(bool UseRenderPass, bool CompileAsync = false)
 {
     auto* pEnv    = GPUTestingEnvironment::GetInstance();
@@ -814,18 +833,39 @@ void TestGraphicsPSO(bool UseRenderPass, bool CompileAsync = false)
             CreateGraphicsPSO(pCache, pData != nullptr, pVS1, pPS1, UseRenderPass, CompileAsync, &pPSO);
             ASSERT_NE(pPSO, nullptr);
             ASSERT_EQ(pPSO->GetStatus(CompileAsync), PIPELINE_STATE_STATUS_READY);
+            VerifyFirstPipelineLookups(pCache, 2, pData != nullptr);
             EXPECT_TRUE(pRefPSO->IsCompatibleWith(pPSO));
             EXPECT_TRUE(pPSO->IsCompatibleWith(pRefPSO));
 
             VerifyGraphicsPSO(pPSO, nullptr, pTexSRV, UseRenderPass);
             VerifyGraphicsPSO(pPSO, pRefSRB, nullptr, UseRenderPass);
 
+            // Clearing statistics preserves the live shaders and pipeline.
+            pCache->ClearStats();
             {
+                RefCntAutoPtr<IShader> pVS2, pPS2;
+                CreateGraphicsShaders(pCache, pShaderSourceFactory, CompileFlags, pVS2, pPS2, true);
+                EXPECT_EQ(pVS1, pVS2);
+                EXPECT_EQ(pPS1, pPS2);
+
                 RefCntAutoPtr<IPipelineState> pPSO2;
                 CreateGraphicsPSO(pCache, true, pVS1, pPS1, UseRenderPass, CompileAsync, &pPSO2);
+                ASSERT_NE(pPSO2, nullptr);
+                ASSERT_EQ(pPSO2->GetStatus(CompileAsync), PIPELINE_STATE_STATUS_READY);
                 if (!CompileAsync)
+                {
                     EXPECT_EQ(pPSO, pPSO2);
+                }
             }
+
+            RenderStateCacheStats Stats;
+            pCache->GetStats(Stats);
+            EXPECT_EQ(Stats.Shaders.NumMemoryHits, 2u);
+            EXPECT_EQ(Stats.Shaders.NumArchiveHits, 0u);
+            EXPECT_EQ(Stats.Shaders.NumMisses, 0u);
+            EXPECT_EQ(Stats.Pipelines.NumMemoryHits, 1u);
+            EXPECT_EQ(Stats.Pipelines.NumArchiveHits, 0u);
+            EXPECT_EQ(Stats.Pipelines.NumMisses, 0u);
 
             if (!HotReload)
             {
@@ -844,6 +884,15 @@ void TestGraphicsPSO(bool UseRenderPass, bool CompileAsync = false)
 
             if (HotReload)
                 EXPECT_EQ(pCache->Reload(), 0u);
+
+            pCache->Reset();
+            pCache->GetStats(Stats);
+            EXPECT_EQ(Stats.Shaders.NumMemoryHits, 0u);
+            EXPECT_EQ(Stats.Shaders.NumArchiveHits, 0u);
+            EXPECT_EQ(Stats.Shaders.NumMisses, 0u);
+            EXPECT_EQ(Stats.Pipelines.NumMemoryHits, 0u);
+            EXPECT_EQ(Stats.Pipelines.NumArchiveHits, 0u);
+            EXPECT_EQ(Stats.Pipelines.NumMisses, 0u);
         }
     }
 }
@@ -1304,6 +1353,7 @@ void TestComputePSO(bool UseSignature, bool CompileAsync = false)
             CreateComputePSO(pCache, pData != nullptr, pCS, UseSignature, CompileAsync, &pPSO);
             ASSERT_NE(pPSO, nullptr);
             ASSERT_EQ(pPSO->GetStatus(CompileAsync), PIPELINE_STATE_STATUS_READY);
+            VerifyFirstPipelineLookups(pCache, 1, pData != nullptr);
             EXPECT_TRUE(pRefPSO->IsCompatibleWith(pPSO));
             EXPECT_TRUE(pPSO->IsCompatibleWith(pRefPSO));
 
@@ -1702,6 +1752,7 @@ TEST(RenderStateCacheTest, CompressedShaders_Async)
             EXPECT_EQ(pCache->CreateGraphicsPipelineState(PSOCI, &pPSO), Load);
             ASSERT_NE(pPSO, nullptr);
             ASSERT_EQ(pPSO->GetStatus(true), PIPELINE_STATE_STATUS_READY);
+            VerifyFirstPipelineLookups(pCache, 2, Load);
             if (Load)
             {
                 VerifyGraphicsPSO(pPSO, nullptr, pWhiteTexture, /*UseRenderPass = */ false);

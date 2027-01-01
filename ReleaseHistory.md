@@ -2,6 +2,7 @@
 
 ## Current progress
 
+* Added `IRenderStateCache::GetStats()` and `ClearStats()` to query and reset memory hit, archive hit and miss counts for shaders and pipelines (API256026)
 * Added `IArchiverFactory::GetArchiveStats()` to query resource counts, shader compression statistics and data sizes for all or selected devices in a serialized archive (API256025)
 * Added `RenderStateCacheCreateInfo::CompressionMode` to control compression of newly archived shaders when writing the cache. The default is `ARCHIVE_COMPRESSION_MODE_NONE` (API256024)
 * Updated the device object archive format to version 12. Existing version 11 archives and render state caches must be regenerated.
