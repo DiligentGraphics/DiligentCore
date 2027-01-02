@@ -1,5 +1,5 @@
 /*
- *  Copyright 2024-2026 Diligent Graphics LLC
+ *  Copyright 2024-2027 Diligent Graphics LLC
  *
  *  Licensed under the Apache License, Version 2.0 (the "License");
  *  you may not use this file except in compliance with the License.
@@ -138,38 +138,40 @@ fn PackColor(linear: vec4<f32>) -> vec4<f32>
 fn main(@builtin(global_invocation_id) GlobalIdx : vec3<u32>,
         @builtin(local_invocation_index) LocalIdx : u32) 
 {
-    var DstMipSize : vec2<u32>;
-    var Elements : u32;
     var Src1 : vec4<f32> = vec4<f32>(0.0);
 
-    DstMipSize.x = textureDimensions(SrcTex).x;
-    DstMipSize.y = textureDimensions(SrcTex).y;
+    let DstMipSize = textureDimensions(OutMip1);
     let IsValidThread = all(GlobalIdx.xy < DstMipSize);
     let ArraySlice = cb.FirstArraySlice + GlobalIdx.z;
 
     if IsValidThread {
         let UV = cb.TexelSize * (vec2<f32>(GlobalIdx.xy) + vec2<f32>(0.5));
-        switch NON_POWER_OF_TWO 
+        // On each odd axis, sample a quarter of a destination texel on either side of the center.
+        let Offset = cb.TexelSize * 0.25;
+        switch NON_POWER_OF_TWO
         {
             case 0: {
-               Src1 = textureSampleLevel(SrcTex, BilinearClamp, vec2<f32>(UV), ArraySlice, 0.0);
+                Src1 = textureSampleLevel(SrcTex, BilinearClamp, UV, ArraySlice, 0.0);
             }
-            case 1: { 
-               Src1 = 0.5 * (
-                    textureSampleLevel(SrcTex, BilinearClamp, vec2<f32>(UV + vec2<f32>(0.25, 0.5)), ArraySlice, 0.0) +
-                    textureSampleLevel(SrcTex, BilinearClamp, vec2<f32>(UV + cb.TexelSize * vec2<f32>(0.5, 0.0)), ArraySlice, 0.0));
+            case 1: {
+                let Dx = vec2<f32>(Offset.x, 0.0);
+                Src1 = 0.5 * (
+                    textureSampleLevel(SrcTex, BilinearClamp, UV - Dx, ArraySlice, 0.0) +
+                    textureSampleLevel(SrcTex, BilinearClamp, UV + Dx, ArraySlice, 0.0));
             }
             case 2: {
-               Src1 = 0.5 * (
-                    textureSampleLevel(SrcTex, BilinearClamp, vec2<f32>(UV + vec2<f32>(0.5, 0.25)), ArraySlice, 0.0) +
-                    textureSampleLevel(SrcTex, BilinearClamp, vec2<f32>(UV + cb.TexelSize * vec2<f32>(0.0, 0.5)), ArraySlice, 0.0));
+                let Dy = vec2<f32>(0.0, Offset.y);
+                Src1 = 0.5 * (
+                    textureSampleLevel(SrcTex, BilinearClamp, UV - Dy, ArraySlice, 0.0) +
+                    textureSampleLevel(SrcTex, BilinearClamp, UV + Dy, ArraySlice, 0.0));
             }
             default {
+                let Diagonal = vec2<f32>(Offset.x, -Offset.y);
                 Src1 = 0.25 * (
-                     textureSampleLevel(SrcTex, BilinearClamp, vec2<f32>(UV + vec2<f32>(0.25, 0.25)), ArraySlice, 0.0) +
-                     textureSampleLevel(SrcTex, BilinearClamp, vec2<f32>(UV + cb.TexelSize * vec2<f32>(0.5, 0.0)), ArraySlice, 0.0) +
-                     textureSampleLevel(SrcTex, BilinearClamp, vec2<f32>(UV + cb.TexelSize * vec2<f32>(0.0, 0.5)), ArraySlice, 0.0) +
-                     textureSampleLevel(SrcTex, BilinearClamp, vec2<f32>(UV + cb.TexelSize * vec2<f32>(0.5, 0.5)), ArraySlice, 0.0));
+                    textureSampleLevel(SrcTex, BilinearClamp, UV - Offset, ArraySlice, 0.0) +
+                    textureSampleLevel(SrcTex, BilinearClamp, UV + Diagonal, ArraySlice, 0.0) +
+                    textureSampleLevel(SrcTex, BilinearClamp, UV - Diagonal, ArraySlice, 0.0) +
+                    textureSampleLevel(SrcTex, BilinearClamp, UV + Offset, ArraySlice, 0.0));
             }
         }
         textureStore(OutMip1, GlobalIdx.xy, ArraySlice, PackColor(Src1));
@@ -645,7 +647,7 @@ void GenerateMipsHelperWebGPU::GenerateMips(WGPUComputePassEncoder wgpuCmdEncode
             NumMips = BottomMip - TopMip;
 
         {
-            ShaderConstants BufferData{TopMip, 0, {1.0f / static_cast<float>(DstWidth), 1.0f / static_cast<float>(DstHeight)}};
+            ShaderConstants BufferData{NumMips, 0, {1.0f / static_cast<float>(DstWidth), 1.0f / static_cast<float>(DstHeight)}};
 
             void* pMappedData = nullptr;
             pDeviceContext->MapBuffer(m_pBuffer, MAP_WRITE, MAP_FLAG_DISCARD, pMappedData);
