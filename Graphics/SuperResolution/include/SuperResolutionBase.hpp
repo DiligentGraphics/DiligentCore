@@ -110,6 +110,11 @@ public:
         }
     }
 
+    virtual PIPELINE_STATE_STATUS DILIGENT_CALL_TYPE GetStatus(bool WaitForCompletion) override
+    {
+        return PIPELINE_STATE_STATUS_READY;
+    }
+
 protected:
     void TransitionResourceStates(const ExecuteSuperResolutionAttribs& Attribs, RESOURCE_STATE OutputTextureState = RESOURCE_STATE_UNORDERED_ACCESS)
     {

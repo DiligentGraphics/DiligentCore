@@ -90,6 +90,8 @@ public:
 
     virtual void DILIGENT_CALL_TYPE Execute(const ExecuteSuperResolutionAttribs& Attribs) override final;
 
+    virtual PIPELINE_STATE_STATUS DILIGENT_CALL_TYPE GetStatus(bool WaitForCompletion) override final;
+
 private:
     RefCntAutoPtr<IPipelineState>         m_pEASU_PSO;
     RefCntAutoPtr<IPipelineState>         m_pRCAS_PSO;
@@ -141,8 +143,26 @@ SuperResolutionFSR::SuperResolutionFSR(IReferenceCounters*        pRefCounters,
         TexDesc.BindFlags = BIND_SHADER_RESOURCE | BIND_RENDER_TARGET;
         pDevice->CreateTexture(TexDesc, nullptr, &m_pIntermediateTexture);
     }
+}
+
+PIPELINE_STATE_STATUS SuperResolutionFSR::GetStatus(bool WaitForCompletion)
+{
+    const PIPELINE_STATE_STATUS EASUStatus = m_pEASU_PSO->GetStatus(WaitForCompletion);
+    const PIPELINE_STATE_STATUS RCASStatus = m_pRCAS_PSO->GetStatus(WaitForCompletion);
+    return EASUStatus != PIPELINE_STATE_STATUS_READY ? EASUStatus : RCASStatus;
+}
+
+void SuperResolutionFSR::Execute(const ExecuteSuperResolutionAttribs& Attribs)
+{
+    ValidateExecuteSuperResolutionAttribs(m_Desc, m_Info, Attribs);
+    DEV_CHECK_SUPER_RESOLUTION(m_Desc.Name, GetStatus(false) == PIPELINE_STATE_STATUS_READY, "Pipeline states are not ready. Use GetStatus() to check the upscaler status.");
+
+    IDeviceContext* pContext = Attribs.pContext;
+
+    const bool SharpeningEnabled = (m_Desc.Flags & SUPER_RESOLUTION_FLAG_ENABLE_SHARPENING) != 0;
 
     // Initialize SRBs and bind mutable resources
+    if (!m_pEASU_SRB)
     {
         m_pEASU_PSO->CreateShaderResourceBinding(&m_pEASU_SRB, true);
         ShaderResourceVariableX{m_pEASU_SRB, SHADER_TYPE_PIXEL, "cbFSRAttribs"}.Set(m_pConstantBuffer);
@@ -154,15 +174,6 @@ SuperResolutionFSR::SuperResolutionFSR(IReferenceCounters*        pRefCounters,
             ShaderResourceVariableX{m_pRCAS_SRB, SHADER_TYPE_PIXEL, "g_TextureSource"}.Set(m_pIntermediateTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
         }
     }
-}
-
-void SuperResolutionFSR::Execute(const ExecuteSuperResolutionAttribs& Attribs)
-{
-    ValidateExecuteSuperResolutionAttribs(m_Desc, m_Info, Attribs);
-
-    IDeviceContext* pContext = Attribs.pContext;
-
-    const bool SharpeningEnabled = (m_Desc.Flags & SUPER_RESOLUTION_FLAG_ENABLE_SHARPENING) != 0;
 
     if (SharpeningEnabled && m_LastSharpness != Attribs.Sharpness)
     {

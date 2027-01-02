@@ -33,6 +33,7 @@
 #include "../../GraphicsEngine/interface/GraphicsTypes.h"
 #include "../../GraphicsEngine/interface/TextureView.h"
 #include "../../GraphicsEngine/interface/DeviceContext.h"
+#include "../../GraphicsEngine/interface/PipelineState.h"
 
 DILIGENT_BEGIN_NAMESPACE(Diligent)
 
@@ -304,6 +305,16 @@ DILIGENT_BEGIN_INTERFACE(ISuperResolution, IObject)
     /// \remarks Supported contexts: graphics.
     VIRTUAL void METHOD(Execute)(THIS_
                                  const ExecuteSuperResolutionAttribs REF Attribs) PURE;
+
+    /// Returns the upscaler pipeline state status, see Diligent::IPipelineState::GetStatus().
+
+    /// \param [in] WaitForCompletion - If true, the method will wait until the pipeline states are compiled.
+    ///                                 If false, the method will return the status without waiting.
+    /// \return     The upscaler pipeline state status.
+    ///
+    /// \remarks    The upscaler must not be executed until the status is Diligent::PIPELINE_STATE_STATUS_READY.
+    VIRTUAL PIPELINE_STATE_STATUS METHOD(GetStatus)(THIS_
+                                                    bool WaitForCompletion DEFAULT_VALUE(false)) PURE;
 };
 DILIGENT_END_INTERFACE
 
@@ -317,6 +328,7 @@ DILIGENT_END_INTERFACE
 #    define ISuperResolution_GetDesc(This)              CALL_IFACE_METHOD(SuperResolution, GetDesc, This)
 #    define ISuperResolution_GetJitterOffset(This, ...) CALL_IFACE_METHOD(SuperResolution, GetJitterOffset, This, __VA_ARGS__)
 #    define ISuperResolution_Execute(This, ...)         CALL_IFACE_METHOD(SuperResolution, Execute, This, __VA_ARGS__)
+#    define ISuperResolution_GetStatus(This, ...)       CALL_IFACE_METHOD(SuperResolution, GetStatus, This, __VA_ARGS__)
 
 // clang-format on
 
